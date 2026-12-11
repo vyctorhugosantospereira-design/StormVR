@@ -6,6 +6,7 @@ public final class AllTests {
         HandGesturesTest.run();
         TimewarpTest.run();
         HmdLinkTest.run(System.getenv("STORM_INFO_BIN"));
+        VoiceCommandsTest.run();
         System.exit(T.finish());
     }
 }

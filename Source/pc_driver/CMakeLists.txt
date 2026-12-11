@@ -36,6 +36,15 @@ add_custom_command(TARGET stormvr_config POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OPENVR_SDK}/bin/win64/openvr_api.dll" "${BIN_DIR}/openvr_api.dll"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/config/icon.png" "${BIN_DIR}/icon.png")
 
+# ---------- Microfone do celular no PC (toca no VB-CABLE; o driver abre junto com o SteamVR)
+add_executable(stormvr_mic mic/stormvr_mic.cpp)
+target_include_directories(stormvr_mic PRIVATE common)
+target_link_libraries(stormvr_mic PRIVATE winmm ws2_32)
+set_target_properties(stormvr_mic PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${BIN_DIR}"
+  RUNTIME_OUTPUT_DIRECTORY_RELEASE "${BIN_DIR}"
+  RUNTIME_OUTPUT_DIRECTORY_DEBUG "${BIN_DIR}")
+
 # ---------- StormVR Gamepad (controle do StormVR como Xbox 360 virtual para jogos de tela plana; precisa de ViGEmBus + ViGEmClient.dll)
 add_executable(stormvr_gamepad gamepad/gamepad.cpp)
 target_include_directories(stormvr_gamepad PRIVATE common)

@@ -10,3 +10,8 @@ int main(int argc, char** argv) {
     FILE* f = fopen(argv[1], "wb"); fwrite(&i, sizeof(i), 1, f); fclose(f);
     return 0;
 }
+// os bits da voz no Java (VoiceCommands.buttons) tem que ser os do protocolo
+static_assert(KBT_HB_MENU_L == 1 && KBT_HB_SYSTEM == 2 && KBT_HB_A == 4 && KBT_HB_B == 8 && KBT_HB_X == 16 && KBT_HB_Y == 32 && KBT_HB_TRIG_R == 64 && KBT_HB_TRIG_L == 128, "bits KBT_HB_*");
+static_assert(KBT_HS_FIST == 4, "KBT_HS_FIST (o PcLink manda 4)");
+static_assert(KBT_HEAD_F_TIMEWARP == 4 && KBT_HEAD_F_PHONELENS == 8 && KBT_PORT_INFO == 5559, "flags da cabeca (HmdLink.java)");
+static_assert(sizeof(KbtAudioHeader) == 28 && KBT_AUDIO_MAGIC == 0x31415453u && KBT_PORT_AUDIO == 5561, "audio: MicStreamer.kt usa 28 bytes, STA1, porta 5561");

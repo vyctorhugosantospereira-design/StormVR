@@ -81,6 +81,7 @@ constexpr const char* kFollowHmdRot  = "follow_hmd_rot";    // (opcional) a rota
 constexpr const char* kEnabled[HAND_COUNT] = { "right_enabled", "left_enabled" };
 constexpr const char* kConfigOverlay = "config_overlay";   // driver abre o app de config
 constexpr const char* kWebAutostart  = "web_autostart";    // driver abre o painel WEB (web/stormvr_web.py) junto com o SteamVR e o fecha ao sair
+constexpr const char* kMicAutostart  = "mic_autostart";    // driver abre o stormvr_mic.exe (microfone do celular -> VB-CABLE) junto com o SteamVR
 
 // Floats
 struct FloatSetting { const char* key; float def, mn, mx; };

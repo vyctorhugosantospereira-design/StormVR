@@ -2,6 +2,7 @@ package com.stormvr.app.vrroom
 
 import com.stormvr.app.GamepadMap
 import android.Manifest
+import com.stormvr.app.core.VoiceCommands.Cmd as VCmd
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Presentation
@@ -182,6 +183,8 @@ class VrRoomActivity : Activity() {
         state.pcSendPos = p.getBoolean("pcpos", true)
         state.pcSendPinch = p.getBoolean("pcpinch", true)
         state.timewarp = p.getBoolean("timewarp", true)
+        micOn = p.getBoolean("mic", false)
+        voiceOn = p.getBoolean("voice", false)
         state.latency.pipelineMs = p.getFloat("twpipe", 30f).coerceIn(0f, 150f)
         ControllerHub.swapHands = p.getBoolean("swap", false)
         hubInvYaw = p.getBoolean("iy", false)
@@ -218,6 +221,8 @@ class VrRoomActivity : Activity() {
             .putBoolean("pcpos", state.pcSendPos)
             .putBoolean("pcpinch", state.pcSendPinch)
             .putBoolean("timewarp", state.timewarp)
+            .putBoolean("mic", micOn)
+            .putBoolean("voice", voiceOn)
             .putFloat("twpipe", state.latency.pipelineMs)
             .putBoolean("swap", ControllerHub.swapHands)
             .putBoolean("iy", hubInvYaw)
@@ -319,6 +324,13 @@ class VrRoomActivity : Activity() {
                 state.handsOn = false
                 toast("Sem permissão da câmera: 6DoF e mãos desativados (só rotação).")
             }
+        } else if (code == 79) {
+            if (res.isNotEmpty() && res[0] == PackageManager.PERMISSION_GRANTED) {
+                if (vrMode) { startVoice(); startMic(com.stormvr.app.Prefs(this).host) }
+            } else {
+                micOn = false; voiceOn = false; savePrefs()
+                toast("Sem permissão do microfone: microfone no PC e comandos de voz desligados.")
+            }
         } else if (code == 78) {
             if (vrMode && BleController.hasPermission(this)) BleController.start(applicationContext)
             else if (!BleController.hasPermission(this)) toast("Sem permissão de Bluetooth: os controles ESP32 só funcionam por Wi-Fi.")
@@ -331,6 +343,7 @@ class VrRoomActivity : Activity() {
         if (vrMode) {
             renderer.startSensors()
             startAr()
+            startVoice()
             lastFrameNs = 0L
             Choreographer.getInstance().postFrameCallback(frameCb)
         }
@@ -338,6 +351,7 @@ class VrRoomActivity : Activity() {
 
     override fun onPause() {
         Choreographer.getInstance().removeFrameCallback(frameCb)
+        stopVoice()
         stopAr()
         renderer.stopSensors()
         try { vd?.surface = null } catch (_: Exception) {}
@@ -477,6 +491,18 @@ class VrRoomActivity : Activity() {
                 override fun onStartTrackingTouch(sb: SeekBar?) {}
                 override fun onStopTrackingTouch(sb: SeekBar?) { savePrefs() }
             })
+        }
+        val micBox = CheckBox(this).apply {
+            text = "Microfone do celular no PC (jogos e Discord). No PC: instale o VB-CABLE (grátis) e use o microfone \"CABLE Output\""
+            isChecked = micOn
+            setTextColor(Color.WHITE)
+            setOnCheckedChangeListener { _, c -> micOn = c; savePrefs(); if (c) askAudio() }
+        }
+        val voiceBox = CheckBox(this).apply {
+            text = "Comandos de voz: \"recentralizar\", \"câmera\", \"menu\", \"botão A\", \"atirar\", \"teclado\"..."
+            isChecked = voiceOn
+            setTextColor(Color.WHITE)
+            setOnCheckedChangeListener { _, c -> voiceOn = c; savePrefs(); if (c) askAudio() }
         }
         val btFwdBox = CheckBox(this).apply {
             text = "   Enviar controles Bluetooth (ESP32) ao PC"
@@ -688,6 +714,8 @@ class VrRoomActivity : Activity() {
             addView(twBox)
             addView(twLabel)
             addView(twBar)
+            addView(micBox)
+            addView(voiceBox)
             // ---- avançado (recolhido)
             var advTgt: LinearLayout = pgLens
             fun av(v: View) { advTgt.addView(v) }
@@ -983,12 +1011,63 @@ class VrRoomActivity : Activity() {
             if (com.stormvr.app.Prefs(this).btForward) startHub()      // controles Bluetooth -> PC mesmo sem a sala
         }                                                  // tela cheia comum = só a página com toque direto
         startPcLink()
+        startVoice()
         lastFrameNs = 0L
         Choreographer.getInstance().postFrameCallback(frameCb)
     }
 
+    // =================================================================== microfone no PC + comandos de voz
+    private var micOn = false
+    private var voiceOn = false
+    private var mic: MicStreamer? = null
+    private var voice: VoiceControl? = null
+
+    private fun hasAudio() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    private fun askAudio() { if (!hasAudio()) requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 79) }
+
+    private fun startMic(host: String) {
+        if (!micOn || !state.pcMode || host.isBlank()) return
+        if (!hasAudio()) { askAudio(); return }
+        if (mic?.running == true) return
+        mic = MicStreamer(host).also { it.start() }
+    }
+    private fun stopMic() { mic?.stop(); mic = null }
+
+    private fun startVoice() {
+        if (!voiceOn || !vrMode) return
+        if (!hasAudio()) { askAudio(); return }
+        if (voice != null) return
+        val v = VoiceControl(applicationContext) { cmd, _ -> runOnUiThread { onVoice(cmd) } }
+        if (!v.available()) { toast("Este celular não tem reconhecimento de voz (instale/atualize o app Google)."); return }
+        voice = v
+        v.start()
+    }
+    private fun stopVoice() { voice?.stop(); voice = null }
+
+    private fun onVoice(cmd: com.stormvr.app.core.VoiceCommands.Cmd) {
+        if (!vrMode) return
+        when (cmd) {
+            VCmd.RECENTER -> toolbarAction(VrUi.B_CENTER)
+            VCmd.CAMERA -> toolbarAction(VrUi.B_CAM)
+            VCmd.CAMERA_ON -> if (!state.passthrough) toolbarAction(VrUi.B_CAM)
+            VCmd.CAMERA_OFF -> if (state.passthrough) toolbarAction(VrUi.B_CAM)
+            VCmd.KEYBOARD -> toolbarAction(VrUi.B_KB)
+            VCmd.STOP_LISTENING -> { voiceOn = false; savePrefs(); stopVoice() }
+            else -> {
+                val bits = com.stormvr.app.core.VoiceCommands.buttons(cmd)
+                if (bits != 0) {                                  // aperta e solta o botão no SteamVR (~150 ms)
+                    state.voiceBtn = bits
+                    state.voiceBtnUntilNs = System.nanoTime() + 150_000_000L
+                }
+            }
+        }
+        val d = com.stormvr.app.core.VoiceCommands.describe(cmd)
+        if (d.isNotEmpty()) toast("🎤 $d")
+    }
+
     private fun exitVr() {
         vrMode = false
+        stopVoice()
         extras?.stop()
         stopHub()
         stopPcLink()
@@ -1251,10 +1330,11 @@ class VrRoomActivity : Activity() {
         l.sendPinch = state.pcSendPinch
         pcLink = l
         l.start()
+        startMic(prefs.host)
         toast("Modo PC: enviando " + (if (headFromService) "mãos" else "cabeça e mãos") + " para " + prefs.host)
     }
 
-    private fun stopPcLink() { pcLink?.stop(); pcLink = null }
+    private fun stopPcLink() { pcLink?.stop(); pcLink = null; stopMic() }
 
     private fun startHub() {
         try {

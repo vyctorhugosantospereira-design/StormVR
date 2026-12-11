@@ -1358,7 +1358,8 @@ public:
         }
         if (GetB(kConfigOverlay, true)) LaunchConfigApp();
 #endif
-        if (GetB(kWebAutostart, true)) LaunchWebApp();          // painel WEB no celular: sobe e desce junto com o SteamVR
+        if (GetB(kWebAutostart, true)) LaunchWebApp();
+        if (GetB(kMicAutostart, true)) LaunchMicApp();           // microfone do celular no PC (precisa do VB-CABLE)          // painel WEB no celular: sobe e desce junto com o SteamVR
         return VRInitError_None;
     }
 
@@ -1402,6 +1403,7 @@ public:
 private:
     static void LaunchConfigApp();
     static void LaunchWebApp();
+    static void LaunchMicApp();
     static void StopWebApp();
     void Loop();
 
@@ -1513,11 +1515,52 @@ void Provider::LaunchWebApp() {
     DLog("[stormvr] nao consegui iniciar o painel WEB: instale o Python 3 (python.org) com o launcher \"py\" (erro %lu)", GetLastError());
 }
 
+// ---- Microfone do celular (bin\\win64\\stormvr_mic.exe): sobe junto com o SteamVR, no mesmo JOB do painel (morre junto)
+void Provider::LaunchMicApp() {
+    HMODULE mod = nullptr;
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCSTR>(&Provider::LaunchMicApp), &mod)) return;
+    char path[MAX_PATH] = {};
+    GetModuleFileNameA(mod, path, MAX_PATH);
+    char* slash = strrchr(path, '\\');
+    if (!slash) return;
+    *slash = 0;
+    const std::string dir = path, exe = dir + "\\stormvr_mic.exe";
+    if (GetFileAttributesA(exe.c_str()) == INVALID_FILE_ATTRIBUTES) { DLog("[stormvr] stormvr_mic.exe nao encontrado (microfone do celular desligado)"); return; }
+    {   // ja tem um aberto (porta UDP ocupada)? nao abre outro
+        WSADATA w; WSAStartup(MAKEWORD(2, 2), &w);
+        SOCKET t = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        sockaddr_in a = {}; a.sin_family = AF_INET; a.sin_port = htons(KBT_PORT_AUDIO); a.sin_addr.s_addr = htonl(INADDR_ANY);
+        const bool busy = t != INVALID_SOCKET && bind(t, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == SOCKET_ERROR;
+        if (t != INVALID_SOCKET) closesocket(t);
+        WSACleanup();
+        if (busy) { DLog("[stormvr] microfone do celular ja esta aberto"); return; }
+    }
+    if (!g_webJob) {
+        g_webJob = CreateJobObjectA(nullptr, nullptr);
+        if (g_webJob) {
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION li = {};
+            li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            SetInformationJobObject(g_webJob, JobObjectExtendedLimitInformation, &li, sizeof(li));
+        }
+    }
+    STARTUPINFOA si = {}; si.cb = sizeof(si);
+    PROCESS_INFORMATION pi = {};
+    std::string cmd = "\"" + exe + "\"";
+    if (CreateProcessA(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB, nullptr, dir.c_str(), &si, &pi) ||
+        CreateProcessA(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, dir.c_str(), &si, &pi)) {
+        if (g_webJob) AssignProcessToJobObject(g_webJob, pi.hProcess);
+        CloseHandle(pi.hProcess); CloseHandle(pi.hThread);
+        DLog("[stormvr] microfone do celular iniciado (stormvr_mic.exe)");
+    } else DLog("[stormvr] falha ao iniciar stormvr_mic.exe (erro %lu)", GetLastError());
+}
+
 void Provider::StopWebApp() {
     if (g_webJob) { CloseHandle(g_webJob); g_webJob = nullptr; DLog("[stormvr] painel WEB encerrado"); }   // fechar o JOB mata o processo
 }
 #else
 void Provider::LaunchConfigApp() {}
+void Provider::LaunchMicApp() {}
 
 // ---- Painel WEB (web/stormvr_web.py) junto com o SteamVR (Linux / Droid Deck) ---------------------------------------------------------------
 // fork + exec de "python3 .../web/stormvr_web.py --driver" num grupo de processos proprio; o proprio painel encerra se o processo pai (vrserver) sumir.

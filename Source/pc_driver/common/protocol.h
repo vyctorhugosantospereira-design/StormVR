@@ -95,6 +95,20 @@ struct KbtHmdInfo {                // driver -> celular, 64 bytes
     uint32_t echoAgeUs;            // quanto tempo esse pacote ficou no PC antes desta resposta
     uint32_t reserved[2];
 };
+// MICROFONE do celular -> PC (UDP KBT_PORT_AUDIO). O stormvr_mic.exe toca o som num cabo de audio virtual (VB-CABLE),
+// que aparece como microfone para jogos e Discord. Cabecalho de 28 bytes + 'samples' amostras PCM 16 bits mono.
+#define KBT_AUDIO_MAGIC  0x31415453u   // "STA1"
+#define KBT_PORT_AUDIO   5561
+struct KbtAudioHeader {
+    uint32_t magic;                // KBT_AUDIO_MAGIC
+    uint32_t session;              // muda quando o celular reinicia a captura
+    uint32_t seq;                  // +1 por pacote
+    uint64_t timeUs;               // relogio do celular
+    uint32_t sampleRate;           // 48000
+    uint16_t samples;              // amostras neste pacote (480 = 10 ms)
+    uint8_t  channels;             // 1
+    uint8_t  flags;                // reservado
+};
 struct KbtCommand {                // PC -> ESP32
     uint32_t magic;
     uint8_t  cmd;

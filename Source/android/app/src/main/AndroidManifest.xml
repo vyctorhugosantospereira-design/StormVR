@@ -20,6 +20,8 @@
 
     <!-- VR Room (6DoF por camera e rastreamento de maos) -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- microfone do celular no PC (VB-CABLE) e comandos de voz -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.ar" android:required="false" />
 
@@ -29,6 +31,10 @@
 
     <!-- Android 11+: necessario para enxergar/abrir o Moonlight oficial -->
     <queries>
+        <!-- Android 11+: o reconhecedor de voz (comandos de voz) precisa estar visível -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
         <package android:name="com.limelight" />
         <!-- Android 11+: enxergar se o app Shizuku esta instalado e abri-lo -->
         <package android:name="moe.shizuku.privileged.api" />
