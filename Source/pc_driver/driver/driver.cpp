@@ -32,6 +32,7 @@
 #include <unordered_map>
 #include <utility>
 #include "../common/common.h"
+#include "../common/lens.h"
 
 using namespace vr;
 using namespace kbt;
@@ -466,6 +467,28 @@ private:
     float rate_ = 0.f;
     char ip_[16] = {};
 };
+// Envio UDP simples do driver para o celular (KbtHmdInfo). Socket proprio, criado na primeira vez.
+class InfoSender {
+public:
+    InfoSender() = default;
+    InfoSender(const InfoSender&) = delete;
+    InfoSender& operator=(const InfoSender&) = delete;
+    ~InfoSender() { if (s_ != INVALID_SOCKET) closesocket(s_); }
+    bool Send(const char* ip, int port, const void* data, int len) {
+        if (!ip || !ip[0]) return false;
+        if (s_ == INVALID_SOCKET) {
+            WSADATA w; WSAStartup(MAKEWORD(2, 2), &w);
+            s_ = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            if (s_ == INVALID_SOCKET) return false;
+        }
+        sockaddr_in to = {}; to.sin_family = AF_INET; to.sin_port = htons((u_short)port);
+        if (inet_pton(AF_INET, ip, &to.sin_addr) != 1) return false;
+        return sendto(s_, reinterpret_cast<const char*>(data), len, 0, reinterpret_cast<sockaddr*>(&to), sizeof(to)) == len;
+    }
+private:
+    SOCKET s_ = INVALID_SOCKET;
+};
+
 using HeadReceiver = UdpRx<KbtHeadPacket, KBT_HEAD_MAGIC>; // cabeca (celular)
 using HandReceiver = UdpRx<KbtHandPacket, KBT_HAND_MAGIC>; // maos rastreadas (celular)
 
@@ -1051,7 +1074,9 @@ public:
         ipd_ = GetF(kHmdIpd); hz_ = kHzTable[GetI(kHmdHzMode)]; scale_ = GetF(kHmdRenderScale);
         k1_ = GetF(kHmdK1); k2_ = GetF(kHmdK2); sep_ = GetF(kHmdSep) / 100.f;
         monitor_ = GetB(kHmdMonitor); antiIdle_ = GetB(kAntiIdle);
+        phoneLens_ = GetB(kHmdPhoneLens) && !monitor_;
         if (monitor_) { ipd_ = 0.f; k1_ = k2_ = 0.f; sep_ = 0.f; }      // monitor comum: imagem unica, sem lente
+        if (phoneLens_) DiagLog("Lente no CELULAR: o PC manda os olhos sem distorcao (o app faz a lente e a reprojecao)");
         DLog("[stormvr] rastreamento da cabeca: %s", GetI(kTrackMode) == 1 ? "6DoF (posicao do celular)" : "3DoF (altura fixa)");
     }
     int32_t WinX() const { return wx_; }  int32_t WinY() const { return wy_; }
@@ -1108,19 +1133,24 @@ public:
     }
     DistortionCoordinates_t ComputeDistortion(EVREye eye, float u0, float v) override {
         // (u,v) = posicao no painel do olho (0..1). Devolve onde amostrar a imagem renderizada (0..1).
-        if (monitor_) { DistortionCoordinates_t id; id.rfRed[0] = id.rfGreen[0] = id.rfBlue[0] = u0; id.rfRed[1] = id.rfGreen[1] = id.rfBlue[1] = v; return id; }
-        const float u = u0 + (eye == Eye_Left ? sep_ : -sep_);   // afasta/aproxima os centros das imagens (ajuste fino por lente)
+        if (monitor_ || phoneLens_) { DistortionCoordinates_t id; id.rfRed[0] = id.rfGreen[0] = id.rfBlue[0] = u0; id.rfRed[1] = id.rfGreen[1] = id.rfBlue[1] = v; return id; }
         const float aspect = (float)(ww_ / 2) / (float)wh_;
-        const float px = (u - 0.5f) * 2.f * aspect, py = (v - 0.5f) * 2.f;      // unidades de meia-altura
-        const float r2 = px * px + py * py;
-        const float sc = 1.f + k1_ * r2 + k2_ * r2 * r2;
-        const float su = 0.5f + (u - 0.5f) * sc, sv = 0.5f + (v - 0.5f) * sc;
+        float su = 0.f, sv = 0.f;
+        lens::Distort(eye == Eye_Left, u0, v, sep_, k1_, k2_, aspect, 0.f, su, sv);   // mesma conta do celular (common/lens.h)
         DistortionCoordinates_t d;
         d.rfRed[0] = d.rfGreen[0] = d.rfBlue[0] = su;
         d.rfRed[1] = d.rfGreen[1] = d.rfBlue[1] = sv;
         return d;
     }
     bool ComputeInverseDistortion(HmdVector2_t*, EVREye, uint32_t, float, float) override { return false; }
+
+    /** Como os olhos estao sendo desenhados (vai para o celular no KbtHmdInfo). */
+    void FillInfo(KbtHmdInfo& i) const {
+        i.fovH = fovH_; i.fovV = fovV_; i.ipd = ipd_; i.k1 = k1_; i.k2 = k2_; i.sep = sep_;
+        i.winW = ww_; i.winH = wh_; i.hz = hz_;
+        if (phoneLens_) i.flags |= KBT_INFO_F_PHONELENS;
+    }
+    bool PhoneLens() const { return phoneLens_; }
 
     // Publica a pose (3DoF: posicao fixa na altura do usuario)
     void LastPose(float pos[3], float up[3]) { for (int i = 0; i < 3; ++i) { pos[i] = lastPos_[i]; up[i] = lastUp_[i]; } }
@@ -1159,6 +1189,7 @@ private:
     int32_t wx_ = 0, wy_ = 0; uint32_t ww_ = 1920, wh_ = 1080;
     uint32_t status_ = 2;
     float fovH_ = 90, fovV_ = 90, ipd_ = 0.063f, sep_ = 0.f, hz_ = 60, scale_ = 1, k1_ = 0.34f, k2_ = 0.55f;
+    bool phoneLens_ = false;
     bool monitor_ = false, antiIdle_ = true;
     ULONGLONG idleSince_ = 0, nudgeAt_ = 0; bool nudgeOn_ = false;
     float idlePos_[3] = { 1e9f, 0, 0 }; HmdQuaternion_t idleQ_ = { 1, 0, 0, 0 };
@@ -1274,6 +1305,8 @@ public:
     uint32_t WinW() const { return 0; }
     uint32_t WinH() const { return 0; }
     uint32_t Status() const { return 0; }
+    void FillInfo(KbtHmdInfo&) const {}
+    bool PhoneLens() const { return false; }
 };
 class FullscreenKeeper {
 public:
@@ -1601,7 +1634,11 @@ void Provider::Loop() {
         ori::AngVel av; ori::OneEuroQ qf; ori::QBuf qb; uint32_t lastSeq = 0; bool seqInit = false;
         double pos[3] = { 0, 0, 0 }; bool havePos = false; bool mode6 = false; double extra[3] = { 0, 0, 0 }; bool haveExtra = false;
         HmdQuaternion_t lastQ = { 1, 0, 0, 0 }, dq = { 1, 0, 0, 0 }; float dtc = 0.016f; clock::time_point chg = clock::now();
+        bool timewarp = false, wantPhoneLens = false;      // o celular reprojeta / quer a lente no celular
+        uint64_t echoUs = 0; clock::time_point echoAt = clock::now();
+        clock::time_point infoAt = clock::now(); bool lensAsked = false;
     } hd;
+    InfoSender info;
     LONG lastCmd[CMD_COUNT];
     for (int i = 0; i < CMD_COUNT; ++i) lastCmd[i] = ReadCmd(i);
     int lastAssignSig = -1;
@@ -1907,6 +1944,9 @@ void Provider::Loop() {
                 if (n > 0.5 && n < 1.5) {
                     q = { q.w / n, q.x / n, q.y / n, q.z / n };
                     hd.q = q; hd.have = true;
+                    hd.timewarp = (pk.flags & KBT_HEAD_F_TIMEWARP) != 0;
+                    hd.wantPhoneLens = (pk.flags & KBT_HEAD_F_PHONELENS) != 0;
+                    if (pk.timeUs != hd.echoUs) { hd.echoUs = pk.timeUs; hd.echoAt = now; }
                     const bool six = pk.trackingMode == 1 && (pk.flags & KBT_HEAD_F_POS);
                     hd.mode6 = six;
                     hd.haveExtra = !six && (pk.flags & KBT_HEAD_F_EXTRA) && std::isfinite(pk.pos[0]) && std::isfinite(pk.pos[1]);
@@ -1951,10 +1991,11 @@ void Provider::Loop() {
                 const double* hw = hLive ? hd.av.w : hHold;       // sem pacotes novos: segura a ultima orientacao (sem extrapolar)
                 hd.qb.sample(nowS, hw, qi);
                 // 2) suavizacao adaptativa (One Euro): parada = sem tremor; girando = quase sem atraso
-                if (cfg.headSmooth > 0.5f) qi = hd.qf.filter(qi, std::max((double)dt, 1e-4), ori::cutoffFromPercent(cfg.headSmooth), 8.0);
+                // Com REPROJECAO no celular a pose vai crua: o celular corrige o atraso sozinho e precisa saber a pose exata de cada quadro.
+                if (cfg.headSmooth > 0.5f && !hd.timewarp) qi = hd.qf.filter(qi, std::max((double)dt, 1e-4), ori::cutoffFromPercent(cfg.headSmooth), 8.0);
                 else { hd.qf.y = qi; hd.qf.init = true; }
                 // 3) previsao para compensar a latencia ate o pixel (configuravel)
-                if (cfg.headPredictMs > 0.f) {
+                if (cfg.headPredictMs > 0.f && !hd.timewarp) {
                     const double t = std::min(0.08, (double)cfg.headPredictMs / 1000.0);
                     qi = ori::normalize(ori::mul(qi, ori::expMap(hw[0] * t, hw[1] * t, hw[2] * t)));
                 }
@@ -1988,6 +2029,24 @@ void Provider::Loop() {
             if (cfg.headRot[0] != 0.0 || cfg.headRot[1] != 0.0 || cfg.headRot[2] != 0.0)
                 out = QuatMul(out, QuatMul(QuatMul(QuatAxisY(cfg.headRot[1] * kDeg2Rad), QuatAxisX(cfg.headRot[0] * kDeg2Rad)), QuatAxisZ(cfg.headRot[2] * kDeg2Rad)));
             hmd_->Push(out, cfg.hmdMonitor || !hd.have || live, fp);
+
+            // ---- driver -> celular: como os olhos estao sendo desenhados + eco do relogio (ping), ~2x por segundo
+            if (hi.any && live && std::chrono::duration<float>(now - hd.infoAt).count() > 0.5f) {
+                hd.infoAt = now;
+                if (hd.wantPhoneLens && !hmd_->PhoneLens() && !hd.lensAsked) {
+                    hd.lensAsked = true;
+                    SetB(kHmdPhoneLens.key, true);
+                    DiagLog("O celular pediu LENTE + REPROJECAO no celular: ativado. REINICIE o SteamVR para valer.");
+                }
+                KbtHmdInfo inf = {};
+                inf.magic = KBT_INFO_MAGIC;
+                hmd_->FillInfo(inf);
+                if (hd.wantPhoneLens && !hmd_->PhoneLens()) inf.flags |= KBT_INFO_F_RESTART;
+                if (hd.timewarp) inf.flags |= KBT_INFO_F_RAWPOSE;
+                inf.echoTimeUs = hd.echoUs;
+                inf.echoAgeUs = (uint32_t)std::max<int64_t>(0, std::chrono::duration_cast<std::chrono::microseconds>(clock::now() - hd.echoAt).count());
+                info.Send(hi.ip, KBT_PORT_INFO, &inf, sizeof(inf));
+            }
             if (g_live && tick % 8 == 0) {
                 Live& L = *g_live;
                 const double fx = -(2 * (out.x * out.z + out.w * out.y)), fy = 2 * (out.w * out.x - out.y * out.z), fz = -(1 - 2 * (out.x * out.x + out.y * out.y));

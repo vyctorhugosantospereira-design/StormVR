@@ -83,6 +83,18 @@ struct KbtPacketP {
     KbtPacket base;                // flags com KBT_FLAG_POS
     float     pos[3];
 };
+struct KbtHmdInfo {                // driver -> celular, 64 bytes
+    uint32_t magic;                // KBT_INFO_MAGIC
+    uint32_t flags;                // KBT_INFO_F_*
+    float    fovH, fovV;           // campo de visao de CADA olho (graus) usado na projecao
+    float    ipd;                  // metros
+    float    k1, k2, sep;          // lente configurada no PC (o celular usa se nao tiver perfil proprio)
+    uint32_t winW, winH;           // tamanho da janela do compositor (2 olhos lado a lado)
+    float    hz;                   // taxa do headset
+    uint64_t echoTimeUs;           // timeUs do ultimo KbtHeadPacket recebido (relogio do celular): ping = agora - echo - echoAgeUs
+    uint32_t echoAgeUs;            // quanto tempo esse pacote ficou no PC antes desta resposta
+    uint32_t reserved[2];
+};
 struct KbtCommand {                // PC -> ESP32
     uint32_t magic;
     uint8_t  cmd;
@@ -107,6 +119,17 @@ struct KbtHeadPacket {
 };
 #define KBT_HEAD_F_POS   (1u << 0)     // flags: pos[] e uma posicao medida (trackingMode = 1)
 #define KBT_HEAD_F_EXTRA (1u << 1)     // flags: 3DoF + extras: pos[0] = inclinacao lateral (m, + = direita da cabeca), pos[1] = altura relativa (m, - = agachou), pos[2] = 0
+#define KBT_HEAD_F_TIMEWARP  (1u << 2) // o celular faz REPROJECAO: o driver usa a pose crua (sem suavizar e sem prever), para o celular saber
+                                       // exatamente com que orientacao cada quadro foi desenhado
+#define KBT_HEAD_F_PHONELENS (1u << 3) // o celular quer fazer a LENTE (o driver manda a imagem sem distorcao). Mudar exige reiniciar o SteamVR
+
+// Driver -> celular (UDP KBT_PORT_INFO, ~2x por segundo, para o IP de onde vem a cabeca): como o PC esta desenhando cada olho.
+// O celular precisa disso para a reprojecao e a lente (campo de visao exato) e para medir o ping (eco do timeUs).
+#define KBT_INFO_MAGIC   0x31495453u   // "STI1"
+#define KBT_PORT_INFO    5559
+#define KBT_INFO_F_PHONELENS (1u << 0) // a lente esta sendo feita no CELULAR (imagem sem distorcao) - so entao o celular pode reprojetar
+#define KBT_INFO_F_RESTART   (1u << 1) // o celular pediu lente no celular mas o SteamVR ainda nao foi reiniciado
+#define KBT_INFO_F_RAWPOSE   (1u << 2) // o driver esta usando a pose crua (sem suavizacao/previsao) porque o celular reprojeta
 // Celular (rastreamento de maos da Sala VR) -> driver, ~60 Hz. Estado COMPLETO (nunca delta), mesma regra de sessao/seq do KbtHeadPacket.
 // Posicao e direcao no referencial do CORPO, relativo ao headset e alinhado so ao giro (yaw) da cabeca:
 // x = direita, y = cima, z = para TRAS (metros / vetor unitario). side[0] = mao ESQUERDA, side[1] = mao DIREITA.

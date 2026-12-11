@@ -57,6 +57,11 @@ class VrState {
     @Volatile var arState = 0       // 0 desligado, 1 procurando, 2 rastreando
     // botões virtuais mandados ao SteamVR (comandos de voz): KBT_HB_* do protocol.h, valem até voiceBtnUntilNs
     @Volatile var voiceBtn = 0
+    // REPROJEÇÃO no modo SteamVR: o PC manda os olhos sem lente e o celular faz lente + giro com a pose mais nova
+    @Volatile var timewarp = true
+    @Volatile var hmdInfo: com.stormvr.app.core.HmdLink.Info? = null   // último KbtHmdInfo do driver
+    @Volatile var hmdInfoNs = 0L                                        // quando chegou (System.nanoTime)
+    val latency = com.stormvr.app.core.HmdLink.Latency()
     @Volatile var voiceBtnUntilNs = 0L
     @Volatile var handsOn = true     // rastreamento de mãos
     @Volatile var handLasers = true  // lasers saindo das mãos

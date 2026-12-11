@@ -328,6 +328,9 @@ inline const BoolSetting  kForceFs   = { "hmd_force_fs", true };
 // Monitor comum como headset: a janela inteira mostra UMA imagem (sem lado a lado, sem distorcao de lente, IPD 0, FOV pela proporcao da tela).
 // A pose fica sempre valida (monitor parado), mesmo sem celular conectado.
 inline const BoolSetting  kHmdMonitor = { "hmd_monitor_mode", false };
+// Lente e REPROJECAO no celular: o PC manda cada olho sem distorcao e o celular distorce + corrige o atraso com a pose mais nova.
+// Ligada sozinha quando o app pede (KBT_HEAD_F_PHONELENS); como o SteamVR guarda a distorcao ao iniciar, so vale depois de reiniciar o SteamVR.
+inline const BoolSetting  kHmdPhoneLens = { "hmd_phone_lens", false };
 // Impede a tela preta quando o headset fica PARADO: (1) o Windows nao apaga/dorme a tela do headset (ES_DISPLAY_REQUIRED) e (2) um micro-movimento de
 // ~1 mm a cada poucos segundos mantem o SteamVR de fora do standby por "headset ocioso" (sem proximidade, o SteamVR usa o movimento para saber se ha alguem).
 inline const BoolSetting  kAntiIdle   = { "hmd_anti_idle", true };

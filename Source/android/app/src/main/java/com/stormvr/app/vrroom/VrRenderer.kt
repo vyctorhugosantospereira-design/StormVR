@@ -81,6 +81,61 @@ void main() {
 }
 """
 
+// ---------------- REPROJEÇÃO + LENTE no celular (modo SteamVR com hmd_phone_lens) ----------------
+// vUV cobre o retângulo dos DOIS olhos (0..1, y para cima). Para cada pixel: lente (mesma conta do lens.h do driver) ->
+// direção no olho -> gira pela diferença entre a orientação da TELA e a do QUADRO (uM) -> ponto do quadro do PC.
+// Referência exata em Java: core/Timewarp.sample (os testes rodam ESTE texto num WebGL e comparam).
+private const val TW_VS = """
+attribute vec2 aPos;
+uniform vec2 uScale;
+varying vec2 vUV;
+void main() {
+  vUV = aPos * 0.5 + 0.5;
+  gl_Position = vec4(aPos * uScale, 0.0, 1.0);
+}
+"""
+private const val TIMEWARP_FS = """
+#extension GL_OES_EGL_image_external : require
+precision highp float;
+uniform samplerExternalOES uTexture;
+uniform mat4 uTex;
+uniform mat3 uM;
+uniform vec2 uTan;
+uniform vec4 uLens;
+uniform float uChroma;
+uniform float uLensOn;
+varying vec2 vUV;
+vec2 twSample(float left, float u, float v, float ch, out float ok) {
+  vec2 s = vec2(u, v);
+  if (uLensOn > 0.5) {
+    float uu = u + (left > 0.5 ? uLens.z : -uLens.z);
+    vec2 p = vec2((uu - 0.5) * 2.0 * uLens.w, (v - 0.5) * 2.0);
+    float r2 = dot(p, p);
+    float sc = (1.0 + uLens.x * r2 + uLens.y * r2 * r2) * (1.0 + ch);
+    s = vec2(0.5 + (uu - 0.5) * sc, 0.5 + (v - 0.5) * sc);
+  }
+  vec3 d = vec3((2.0 * s.x - 1.0) * uTan.x, (1.0 - 2.0 * s.y) * uTan.y, -1.0);
+  vec3 i = uM * d;
+  ok = 1.0;
+  if (i.z > -0.0001) { ok = 0.0; return vec2(0.0); }
+  vec2 q = vec2(0.5 * (i.x / -i.z / uTan.x + 1.0), 0.5 * (1.0 - i.y / -i.z / uTan.y));
+  if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) ok = 0.0;
+  vec2 f = vec2((left > 0.5 ? 0.0 : 0.5) + q.x * 0.5, q.y);
+  return (uTex * vec4(f.x, 1.0 - f.y, 0.0, 1.0)).xy;
+}
+void main() {
+  float x = vUV.x;
+  float v = 1.0 - vUV.y;
+  float left = 1.0 - step(0.5, x);
+  float u = left > 0.5 ? x * 2.0 : x * 2.0 - 1.0;
+  float okR; float okG; float okB;
+  vec2 tr = twSample(left, u, v, -uChroma, okR);
+  vec2 tg = twSample(left, u, v, 0.0, okG);
+  vec2 tb = twSample(left, u, v, uChroma, okB);
+  gl_FragColor = vec4(texture2D(uTexture, tr).r * okR, texture2D(uTexture, tg).g * okG, texture2D(uTexture, tb).b * okB, 1.0);
+}
+"""
+
 class VrRenderer(
     context: Context,
     private val st: VrState,
@@ -110,7 +165,7 @@ class VrRenderer(
     private val accelSensor: Sensor? = sm.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
 
     // histórico da rotação (carimbo de tempo do sensor): permite usar a rotação do instante da imagem da câmera
-    private val hN = 64
+    private val hN = 128                                       // ~640 ms a 200 Hz
     private val hT = LongArray(hN)
     private val hR = Array(hN) { FloatArray(9) }
     private var hHead = 0
@@ -123,7 +178,7 @@ class VrRenderer(
     private var lastTrackedNs = 0L
 
     fun startSensors() {
-        sensor?.let { sm.registerListener(this, it, 10_000) }
+        sensor?.let { sm.registerListener(this, it, 5_000) }     // 200 Hz: o histórico da reprojeção fica com passos de 5 ms
         gyroSensor?.let { sm.registerListener(this, it, 5_000) }
         accelSensor?.let { sm.registerListener(this, it, 10_000) }
         startHeadSampler()
@@ -752,6 +807,7 @@ class VrRenderer(
         bgProg = program(BG_VS, BG_FS)
         lensProg = program(LENS_VS, LENS_FS)
         fsProg = program(FS_VS, FS_FS)
+        twProg = program(TW_VS, TIMEWARP_FS)
         lensFbo = 0; lensTex = 0; lensDepth = 0
         bgPos = GLES20.glGetAttribLocation(bgProg, "aPos")
         bgUvLoc = GLES20.glGetAttribLocation(bgProg, "aUV")
@@ -794,7 +850,7 @@ class VrRenderer(
         try { surfaceTex?.release() } catch (_: Exception) {}
         val stex = SurfaceTexture(texId)
         stex.setDefaultBufferSize(VrState.TEX_W, VrState.TEX_H)
-        stex.setOnFrameAvailableListener { frameAvailable.set(true) }
+        stex.setOnFrameAvailableListener { pendingArrNs = SystemClock.elapsedRealtimeNanos(); frameAvailable.set(true) }
         surfaceTex = stex
         surface = Surface(stex)
         onSurface(surface)
@@ -845,6 +901,51 @@ class VrRenderer(
     }
 
     /** Tela cheia: só o conteúdo (página ou stream), sem sala, olhos nem sensores. */
+    // ---------- REPROJEÇÃO (modo SteamVR) ----------
+    private var twProg = 0
+    @Volatile private var pendingArrNs = 0L          // chegada do quadro mais novo do vídeo (relógio dos sensores)
+    private var curFrameArrNs = 0L                   // chegada do quadro que está na textura agora
+    private val twImg = FloatArray(16)
+    private val twDisp = FloatArray(16)
+    /** Lente do perfil escolhido no celular (k1 < 0 = usar a do PC). */
+    @Volatile var lensOverride: FloatArray? = null   // {k1, k2, sep, chroma}
+    @Volatile var twActive = false
+        private set
+
+    /** Desenha o quadro do PC com lente + giro pela diferença entre a orientação de agora e a do quadro. */
+    private fun drawTimewarp(inf: com.stormvr.app.core.HmdLink.Info, sx: Float, sy: Float) {
+        // orientação com que o PC desenhou este quadro (histórico do sensor) e a de agora (+ previsão até o pixel acender)
+        val tImg = st.latency.imageTimeNs(if (curFrameArrNs != 0L) curFrameArrNs else SystemClock.elapsedRealtimeNanos())
+        synchronized(lock) {
+            rotationAt(tImg, twImg)
+            System.arraycopy(rotRaw, 0, twDisp, 0, 16)
+        }
+        predictRotation(twDisp)
+        val m = com.stormvr.app.core.Timewarp.deltaEye(twImg, twDisp, st.rotation)
+        val lo = lensOverride
+        val k1 = lo?.get(0) ?: inf.k1
+        val k2 = lo?.get(1) ?: inf.k2
+        val sep = lo?.get(2) ?: inf.sep
+        val chroma = lo?.get(3) ?: 0f
+        GLES20.glUseProgram(twProg)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texId)
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(twProg, "uTexture"), 0)
+        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(twProg, "uTex"), 1, false, texMat, 0)
+        GLES20.glUniformMatrix3fv(GLES20.glGetUniformLocation(twProg, "uM"), 1, false, m, 0)
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(twProg, "uTan"), inf.tanH(), inf.tanV())
+        GLES20.glUniform4f(GLES20.glGetUniformLocation(twProg, "uLens"), k1, k2, sep, inf.eyeAspect())
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(twProg, "uChroma"), chroma)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(twProg, "uLensOn"), if (k1 != 0f || k2 != 0f) 1f else 0f)
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(twProg, "uScale"), sx, sy)
+        val aPos = GLES20.glGetAttribLocation(twProg, "aPos")
+        lensQuad.position(0)
+        GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 8, lensQuad)
+        GLES20.glEnableVertexAttribArray(aPos)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glDisableVertexAttribArray(aPos)
+    }
+
     private fun drawFullscreen() {
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
@@ -859,6 +960,15 @@ class VrRenderer(
             val sa = width.toFloat() / height
             val ta = VrState.TEX_W.toFloat() / VrState.TEX_H
             if (sa > ta) sx = ta / sa else sy = sa / ta
+        }
+        // modo SteamVR com lente no celular: reprojeção (só se o driver confirmou que manda os olhos SEM lente, senão distorceria duas vezes)
+        val inf = st.hmdInfo
+        twActive = st.pcMode && st.timewarp && inf != null && inf.phoneLens() && System.nanoTime() - st.hmdInfoNs < 3_000_000_000L
+        if (twActive && inf != null) {
+            drawTimewarp(inf, sx, sy)
+            GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+            GLES20.glEnable(GLES20.GL_BLEND)
+            return
         }
         GLES20.glUseProgram(fsProg)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
@@ -922,6 +1032,7 @@ class VrRenderer(
         if (frameAvailable.getAndSet(false)) {
             surfaceTex?.updateTexImage()
             surfaceTex?.getTransformMatrix(texMat)
+            curFrameArrNs = pendingArrNs
         }
         ui.toolbar.uploadIfDirty()
         ui.status.uploadIfDirty()

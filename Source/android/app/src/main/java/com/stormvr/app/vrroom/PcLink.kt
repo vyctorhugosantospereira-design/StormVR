@@ -47,11 +47,44 @@ class PcLink(
         if (running) return
         running = true
         th = Thread({ handLoop() }, "StormVR-PoseSender").also { it.priority = Thread.MAX_PRIORITY; it.start() }
+        infoTh = Thread({ infoLoop() }, "StormVR-HmdInfo").also { it.start() }
     }
 
     fun stop() {
         running = false
         th?.interrupt(); th = null
+        try { infoSock?.close() } catch (_: Exception) {}
+        infoTh?.interrupt(); infoTh = null
+    }
+
+    // ---- driver -> celular (KbtHmdInfo, UDP 5559): campo de visão dos olhos, lente no celular ligada?, eco do relógio (ping)
+    private var infoTh: Thread? = null
+    @Volatile private var infoSock: DatagramSocket? = null
+    private fun infoLoop() {
+        val buf = ByteArray(128)
+        while (running) {
+            try {
+                val s = infoSock ?: DatagramSocket(null).also {
+                    it.reuseAddress = true
+                    it.bind(java.net.InetSocketAddress(com.stormvr.app.core.HmdLink.INFO_PORT))
+                    it.soTimeout = 1000
+                    infoSock = it
+                }
+                val pk = DatagramPacket(buf, buf.size)
+                try { s.receive(pk) } catch (_: java.net.SocketTimeoutException) { continue }
+                val inf = com.stormvr.app.core.HmdLink.parse(pk.data, pk.length) ?: continue
+                st.latency.onEcho(SystemClock.elapsedRealtimeNanos() / 1000L, inf.echoTimeUs, inf.echoAgeUs)
+                st.hmdInfo = inf
+                st.hmdInfoNs = System.nanoTime()
+            } catch (e: Exception) {
+                if (!running) break
+                try { infoSock?.close() } catch (_: Exception) {}
+                infoSock = null
+                try { Thread.sleep(1000) } catch (_: InterruptedException) { break }
+            }
+        }
+        try { infoSock?.close() } catch (_: Exception) {}
+        infoSock = null
     }
 
     fun recenter() { st.recenter = true }
@@ -102,7 +135,9 @@ class PcLink(
                     hbuf.putLong(stampUs)                              // instante da CAPTURA da pose (não do envio)
                     val exOn = !posOk && st.extrasActive && st.extrasSend
                     if (exOn) { hp[0] = st.extraLean; hp[1] = st.extraDrop; hp[2] = 0f }
-                    hbuf.putShort((if (posOk) 1 else if (exOn) 2 else 0).toShort())   // KBT_HEAD_F_POS / KBT_HEAD_F_EXTRA (3DoF: lado + altura)
+                    var hfl = if (posOk) 1 else if (exOn) 2 else 0                     // KBT_HEAD_F_POS / KBT_HEAD_F_EXTRA (3DoF: lado + altura)
+                    if (st.timewarp) hfl = hfl or com.stormvr.app.core.HmdLink.HEAD_F_TIMEWARP or com.stormvr.app.core.HmdLink.HEAD_F_PHONELENS
+                    hbuf.putShort(hfl.toShort())
                     hbuf.put((if (posOk) 1 else 0).toByte())                      // trackingMode: 1 = 6DoF
                     hbuf.put(0.toByte())
                     hbuf.putFloat(qw); hbuf.putFloat(qx); hbuf.putFloat(qy); hbuf.putFloat(qz)

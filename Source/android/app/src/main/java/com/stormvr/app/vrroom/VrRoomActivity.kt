@@ -181,6 +181,8 @@ class VrRoomActivity : Activity() {
         state.pcMode = p.getBoolean("pcmode", false)
         state.pcSendPos = p.getBoolean("pcpos", true)
         state.pcSendPinch = p.getBoolean("pcpinch", true)
+        state.timewarp = p.getBoolean("timewarp", true)
+        state.latency.pipelineMs = p.getFloat("twpipe", 30f).coerceIn(0f, 150f)
         ControllerHub.swapHands = p.getBoolean("swap", false)
         hubInvYaw = p.getBoolean("iy", false)
         hubInvPitch = p.getBoolean("ip", false)
@@ -199,6 +201,8 @@ class VrRoomActivity : Activity() {
         state.scrRoll = p.getFloat("scrroll", 0f).coerceIn(-180f, 180f)
     }
 
+    private var twRestartWarned = false
+
     private fun savePrefs() {
         getSharedPreferences("vrroom", Context.MODE_PRIVATE).edit()
             .putFloat("ipd", state.ipdMm)
@@ -213,6 +217,8 @@ class VrRoomActivity : Activity() {
             .putBoolean("pcmode", state.pcMode)
             .putBoolean("pcpos", state.pcSendPos)
             .putBoolean("pcpinch", state.pcSendPinch)
+            .putBoolean("timewarp", state.timewarp)
+            .putFloat("twpipe", state.latency.pipelineMs)
             .putBoolean("swap", ControllerHub.swapHands)
             .putBoolean("iy", hubInvYaw)
             .putBoolean("fingerctl", fingerCtl)
@@ -454,6 +460,24 @@ class VrRoomActivity : Activity() {
             setTextColor(Color.WHITE)
             setOnCheckedChangeListener { _, c -> state.pcMode = c; savePrefs() }
         }
+        val twBox = CheckBox(this).apply {
+            text = "Reprojeção: a imagem do PC acompanha a cabeça sem atraso (lente feita no celular; na 1ª vez reinicie o SteamVR)"
+            isChecked = state.timewarp
+            setTextColor(Color.WHITE)
+            setOnCheckedChangeListener { _, c -> state.timewarp = c; savePrefs() }
+        }
+        val twLabel = TextView(this).apply { setTextColor(Color.LTGRAY); textSize = 13f }
+        fun twText() { twLabel.text = "   Atraso do vídeo (PC + codificação): ${state.latency.pipelineMs.toInt()} ms  — se o mundo \"balançar\" ao virar a cabeça, ajuste aqui" }
+        twText()
+        val twBar = SeekBar(this).apply {
+            max = 150
+            progress = state.latency.pipelineMs.toInt()
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, v: Int, fromUser: Boolean) { state.latency.pipelineMs = v.toFloat(); twText() }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) { savePrefs() }
+            })
+        }
         val btFwdBox = CheckBox(this).apply {
             text = "   Enviar controles Bluetooth (ESP32) ao PC"
             isChecked = com.stormvr.app.Prefs(this@VrRoomActivity).btForward
@@ -661,6 +685,9 @@ class VrRoomActivity : Activity() {
             addView(pcBox)
             addView(pcPosBox)
             addView(pcPinchBox)
+            addView(twBox)
+            addView(twLabel)
+            addView(twBar)
             // ---- avançado (recolhido)
             var advTgt: LinearLayout = pgLens
             fun av(v: View) { advTgt.addView(v) }
@@ -1440,6 +1467,12 @@ class VrRoomActivity : Activity() {
 
             @Suppress("DEPRECATION")
             state.rotation = fixedRotation()
+            // reprojeção pedida, mas o SteamVR ainda está com a lente no PC: avisar UMA vez para reiniciar
+            val inf = state.hmdInfo
+            if (state.pcMode && state.timewarp && inf != null && inf.needsRestart() && !twRestartWarned) {
+                twRestartWarned = true
+                toast("Reprojeção ativada no PC: feche e abra o SteamVR uma vez para valer.")
+            }
 
             // D-pad contínuo (janela) só quando o teclado está fechado
             if (padToMoon) { /* MODO GAMEPAD: o d-pad é do jogo, não redimensiona/afasta a tela */ }
