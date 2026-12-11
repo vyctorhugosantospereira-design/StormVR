@@ -66,6 +66,16 @@ import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+/** Perfis de lente (modelo radial do Cardboard: k1, k2), FOV de cada olho e correção de cor. Valores de partida. */
+data class LensPreset(val name: String, val k1: Float, val k2: Float, val fov: Float, val chroma: Float)
+val LENS_PRESETS = listOf(
+    LensPreset("VR Box / genérico (lentes grandes)", 0.22f, 0.24f, 90f, 0.010f),
+    LensPreset("Shinecon / VR Park", 0.25f, 0.30f, 95f, 0.012f),
+    LensPreset("Google Cardboard (2015, v2)", 0.34f, 0.55f, 100f, 0.012f),
+    LensPreset("Google Cardboard (2014, v1)", 0.441f, 0.156f, 80f, 0.008f),
+    LensPreset("Sem distorção (testes / óculos sem lente)", 0f, 0f, 90f, 0f),
+)
+
 class VrRoomActivity : Activity() {
 
     companion object {
@@ -175,6 +185,7 @@ class VrRoomActivity : Activity() {
         state.fovDeg = p.getFloat("fov", 90f).coerceIn(60f, 120f)
         state.k1 = p.getFloat("k1", 0f).coerceIn(0f, 0.8f)
         state.k2 = p.getFloat("k2", 0f).coerceIn(0f, 1.0f)
+        state.chroma = p.getFloat("chroma", 0f).coerceIn(0f, 0.03f)
         state.sbs = p.getBoolean("sbs", false)
         fingerCtl = p.getBoolean("fingerctl", true)
         state.dwell = p.getBoolean("dwell", false)
@@ -215,6 +226,7 @@ class VrRoomActivity : Activity() {
             .putFloat("fov", state.fovDeg)
             .putFloat("k1", state.k1)
             .putFloat("k2", state.k2)
+            .putFloat("chroma", state.chroma)
             .putBoolean("sbs", state.sbs)
             .putBoolean("dwell", state.dwell)
             .putBoolean("fsfill", state.fsFill)
@@ -592,6 +604,26 @@ class VrRoomActivity : Activity() {
             state.k2 = if (p == 0) 0f else (p / 100f) * 1.6f          // mesma proporção do driver SteamVR (k2 ≈ 1,6 × k1)
             refreshLens()
         }
+        // ---- PERFIS DE LENTE: ponto de partida para os óculos mais comuns (ajuste fino nas barras). Valem para a Sala 3D
+        // e, com a reprojeção ligada, também para o SteamVR (a lente passa a ser feita no celular).
+        val chromaLabel = TextView(this).apply { setTextColor(Color.WHITE) }
+        fun refreshChroma() { chromaLabel.text = "Bordas coloridas da lente (correção de cor): ${"%.1f".format(state.chroma * 100f)}" }
+        refreshChroma()
+        val chromaBar = makeBar(30, (state.chroma * 1000f).toInt().coerceIn(0, 30)) { p -> state.chroma = p / 1000f; refreshChroma() }
+        val presets = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        presets.addView(TextView(this).apply { text = "Perfil dos óculos (depois ajuste fino nas barras):"; setTextColor(Color.LTGRAY); textSize = 13f })
+        for (pr in LENS_PRESETS) {
+            presets.addView(Button(this).apply {
+                text = pr.name; isAllCaps = false
+                setOnClickListener {
+                    state.k1 = pr.k1; state.k2 = pr.k2; state.fovDeg = pr.fov; state.chroma = pr.chroma
+                    fovBar.progress = (pr.fov - 60f).toInt(); lensBar.progress = (pr.k1 * 100f).toInt(); chromaBar.progress = (pr.chroma * 1000f).toInt()
+                    state.k2 = pr.k2                                  // a barra da lente recalcula k2 ao mudar: volta o do perfil
+                    refreshLens(); refreshChroma(); savePrefs()
+                    toast("Lente: ${pr.name}")
+                }
+            })
+        }
         val freezeLabel = TextView(this).apply { setTextColor(Color.WHITE) }
         fun refreshFreeze() { freezeLabel.text = "Estabilizar o clique: ${state.clickFreezeMs} ms (ponteiro parado ao apertar o gatilho)" }
         refreshFreeze()
@@ -730,8 +762,10 @@ class VrRoomActivity : Activity() {
             av(ipdLabel); av(ipdBar)
             av(sepLabel); av(sepBar)
             av(tolLabel); av(tolBar)
+            av(presets)
             av(fovLabel); av(fovBar)
             av(lensLabel); av(lensBar)
+            av(chromaLabel); av(chromaBar)
             advTgt = pgMaos
             av(hsLabel); av(hsBar)
             // ---- fonte das mãos: mãos (câmera) OU controle 6DoF com bolinhas (prévia)
@@ -1353,7 +1387,22 @@ class VrRoomActivity : Activity() {
         if (!state.pcMode) return
         val prefs = com.stormvr.app.Prefs(this)
         com.stormvr.app.BtForward.host = prefs.host; com.stormvr.app.BtForward.enabled = prefs.btForward
-        if (prefs.host.isBlank()) { toast("Modo PC: defina o IP do PC na tela inicial do StormVR."); return }
+        if (prefs.host.isBlank()) {                                  // sem IP: procura o PC na rede (driver responde) e tenta de novo
+            if (pcSearching) return
+            pcSearching = true
+            toast("Modo PC: procurando o PC na rede...")
+            Thread {
+                val f = try { com.stormvr.app.core.PcDiscovery.search(com.stormvr.app.core.PcDiscovery.broadcastAddresses(), 1500) } catch (_: Exception) { emptyList() }
+                runOnUiThread {
+                    pcSearching = false
+                    if (f.isEmpty()) { toast("Modo PC: não achei o PC (SteamVR aberto? mesma rede?). Defina o IP na tela inicial."); return@runOnUiThread }
+                    prefs.host = f[0].ip
+                    toast("Modo PC: achei ${f[0].name} (${f[0].ip})")
+                    if (pcLink == null && state.pcMode) startPcLink()
+                }
+            }.start()
+            return
+        }
         val headFromService = false     // a cabeça sempre vem da pose da sala (mesmo cálculo): o serviço 3DoF antigo não é mais usado
         val l = PcLink(applicationContext, state, prefs.host, prefs.port, com.stormvr.app.ControllerUdp.PORT_HAND, prefs.deviceId, prefs.rateHz, !headFromService, prefs.orientation)
         l.sendPos = state.pcSendPos
@@ -1363,6 +1412,8 @@ class VrRoomActivity : Activity() {
         startMic(prefs.host)
         toast("Modo PC: enviando " + (if (headFromService) "mãos" else "cabeça e mãos") + " para " + prefs.host)
     }
+
+    private var pcSearching = false
 
     private fun stopPcLink() { pcLink?.stop(); pcLink = null; stopMic() }
 
@@ -1578,6 +1629,12 @@ class VrRoomActivity : Activity() {
             @Suppress("DEPRECATION")
             state.rotation = fixedRotation()
             checkThermal(now)
+            // lente do celular (perfil/barras) também na reprojeção do SteamVR; sem lente configurada usa a do PC
+            val lensOn = state.k1 > 0.005f || state.k2 > 0.005f
+            val lo = renderer.lensOverride
+            if (!lensOn) { if (lo != null) renderer.lensOverride = null }
+            else if (lo == null || lo[0] != state.k1 || lo[1] != state.k2 || lo[2] != state.sepOffFrac * 2f || lo[3] != state.chroma)
+                renderer.lensOverride = floatArrayOf(state.k1, state.k2, state.sepOffFrac * 2f, state.chroma)
             // reprojeção pedida, mas o SteamVR ainda está com a lente no PC: avisar UMA vez para reiniciar
             val inf = state.hmdInfo
             if (state.pcMode && state.timewarp && inf != null && inf.needsRestart() && !twRestartWarned) {

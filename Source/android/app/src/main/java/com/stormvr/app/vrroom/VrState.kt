@@ -85,6 +85,7 @@ class VrState {
     @Volatile var tolPct = 50         // tolerância de clique / estabilização do cursor (0..100)
     // ---- vindos da sala 3D do StormVR (agora uma sala só)
     @Volatile var fovDeg = 90f        // FOV vertical de cada olho no modo 3D (graus)
+    @Volatile var chroma = 0f         // correção de cor da lente (vermelho -chroma, azul +chroma), só na reprojeção do SteamVR
     @Volatile var k1 = 0f             // distorção radial da lente (0 = desligada); mesma convenção do driver SteamVR
     @Volatile var k2 = 0f
     @Volatile var sbs = false         // conteúdo 3D lado a lado: olho esquerdo = metade esquerda do vídeo, direito = metade direita

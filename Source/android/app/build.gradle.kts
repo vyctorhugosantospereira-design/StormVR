@@ -11,11 +11,22 @@ android {
         applicationId = "com.stormvr.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.4.0"
+        versionCode = 2
+        versionName = "0.5.0-fork"
+    }
+    // Chave de TESTE fixa (no repositório, de propósito): todo APK gerado pelo GitHub tem a MESMA assinatura, então dá para
+    // instalar uma versão nova por cima da anterior sem desinstalar. NÃO serve para publicar na Play Store.
+    signingConfigs {
+        create("teste") {
+            storeFile = file("stormvr-teste.keystore")
+            storePassword = "stormvr123"
+            keyAlias = "stormvr"
+            keyPassword = "stormvr123"
+        }
     }
     buildTypes {
-        release { isMinifyEnabled = false }
+        debug { signingConfig = signingConfigs.getByName("teste") }
+        release { isMinifyEnabled = false; signingConfig = signingConfigs.getByName("teste") }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

@@ -109,6 +109,23 @@ struct KbtAudioHeader {
     uint8_t  channels;             // 1
     uint8_t  flags;                // reservado
 };
+// DESCOBERTA do PC na rede (o app acha o IP sozinho): o celular manda KbtDiscoverQuery em broadcast para a porta
+// KBT_PORT_DISCOVER; o driver responde (unicast) com o nome do PC e as portas. Sem digitar IP.
+#define KBT_DISCOVER_MAGIC  0x31445453u   // "STD1"
+#define KBT_DISCOVER_REPLY  0x31525453u   // "STR1"
+#define KBT_PORT_DISCOVER   5562
+struct KbtDiscoverQuery {
+    uint32_t magic;                // KBT_DISCOVER_MAGIC
+    uint32_t nonce;                // devolvido na resposta
+};
+struct KbtDiscoverReply {          // 80 bytes
+    uint32_t magic;                // KBT_DISCOVER_REPLY
+    uint32_t nonce;
+    uint16_t headPort, handPort;   // portas em uso pelo driver
+    uint16_t version;              // versao do protocolo (1)
+    uint16_t flags;                // bit0 = headset StormVR ativo
+    char     name[64];             // nome do PC (UTF-8, termina em 0)
+};
 struct KbtCommand {                // PC -> ESP32
     uint32_t magic;
     uint8_t  cmd;

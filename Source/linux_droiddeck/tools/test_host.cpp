@@ -303,6 +303,24 @@ int main(int argc, char** argv) {
         close(hs);
     }
 
+    printf("-- descoberta automatica: o celular pergunta em broadcast e o driver responde com o nome do PC (UDP 5562)\n");
+    {
+        int ds = socket(AF_INET, SOCK_DGRAM, 0);
+        timeval tv = { 1, 0 }; setsockopt(ds, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        sockaddr_in dt = {}; dt.sin_family = AF_INET; dt.sin_port = htons(KBT_PORT_DISCOVER); inet_pton(AF_INET, "127.0.0.1", &dt.sin_addr);
+        KbtDiscoverQuery q = { KBT_DISCOVER_MAGIC, 0x12345678u };
+        KbtDiscoverReply r = {}; int n = -1;
+        for (int tries = 0; tries < 3 && n != (int)sizeof(r); ++tries) { sendto(ds, &q, sizeof(q), 0, (sockaddr*)&dt, sizeof(dt)); n = (int)recv(ds, &r, sizeof(r), 0); }
+        CHECK(n == (int)sizeof(KbtDiscoverReply) && r.magic == KBT_DISCOVER_REPLY, "driver respondeu a busca (%d bytes)", n);
+        CHECK(r.nonce == 0x12345678u, "resposta e desta busca (nonce)");
+        CHECK(r.headPort == KBT_PORT_HEAD && r.handPort == KBT_PORT_HAND, "portas certas (%u/%u)", r.headPort, r.handPort);
+        CHECK(r.name[0] != 0, "nome do PC: %s", r.name);
+        KbtDiscoverQuery bad = { 0xdeadbeefu, 1 };
+        sendto(ds, &bad, sizeof(bad), 0, (sockaddr*)&dt, sizeof(dt));
+        CHECK(recv(ds, &r, sizeof(r), 0) < 0, "pacote estranho na porta e ignorado");
+        close(ds);
+    }
+
     printf("-- painel: external.ini -> VRSettings, keys.ini -> state.ini\n");
     {
         std::string dir = getenv("STORMVR_DIR") ? getenv("STORMVR_DIR") : "";
@@ -322,6 +340,10 @@ int main(int argc, char** argv) {
         FILE* fl = fopen(path, "rb"); CHECK(fl != nullptr, "arquivo %s existe", path); if (fl) fclose(fl);
     }
 
+    if (const char* hold = getenv("STORM_TEST_HOLD")) {          // deixa o driver no ar (outros testes conversam com ele)
+        printf("-- segurando o driver por %s s\n", hold); fflush(stdout);
+        for (int i = 0; i < atoi(hold) * 50; ++i) { frames(1); std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
+    }
     prov->Cleanup();
     if (getenv("STORM_TEST_WEB")) { std::this_thread::sleep_for(std::chrono::milliseconds(800)); CHECK(!portOpen(8787), "painel WEB encerrado junto com o driver"); }
     close(sock);

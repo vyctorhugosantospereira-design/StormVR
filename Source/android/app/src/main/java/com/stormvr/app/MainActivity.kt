@@ -78,7 +78,8 @@ class MainActivity : Activity() {
 
         // ---- conectar ao PC + rastreamento da cabeça (um seletor, um botão)
         val trk = Ui.section(c, "🖥", "Conectar ao PC", "Informe o IP do PC onde roda o SteamVR e escolha como a cabeça é rastreada.")
-        etHost = Ui.input(c, "ex.: 192.168.0.10 (ou deixe vazio: acha sozinho)", prefs.host); trk.addView(etHost, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })   // folga: os botões 3DoF/6DoF não encostam mais na caixa do IP
+        etHost = Ui.input(c, "ex.: 192.168.0.10 (ou deixe vazio: acha sozinho)", prefs.host); trk.addView(etHost, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        trk.addView(Ui.button(c, "🔎 Procurar o PC na rede") { findPc(null) }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })   // folga: os botões 3DoF/6DoF não encostam mais na caixa do IP
         val seg = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL }
         btn3 = Ui.button(c, "3DoF") { setMode(false) }
         btn6 = Ui.button(c, "6DoF") { setMode(true) }
@@ -133,9 +134,40 @@ class MainActivity : Activity() {
         startService(Intent(this, PoseService::class.java).setAction(PoseService.ACTION_STOP))
     }
 
+    /**
+     * ACHA O PC SOZINHO: pergunta na rede (broadcast) e o driver StormVR responde (precisa do SteamVR aberto no PC).
+     * Um PC = preenche o IP; vários = pergunta qual; nenhum = explica o que conferir. [then] roda depois de achar.
+     */
+    private fun findPc(then: (() -> Unit)?) {
+        Toast.makeText(this, "Procurando o PC (SteamVR aberto, mesma rede Wi-Fi)...", Toast.LENGTH_SHORT).show()
+        Thread {
+            val found = try { com.stormvr.app.core.PcDiscovery.search(com.stormvr.app.core.PcDiscovery.broadcastAddresses(), 1500) } catch (_: Exception) { emptyList() }
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                fun use(f: com.stormvr.app.core.PcDiscovery.Found) {
+                    etHost.setText(f.ip); prefs.host = f.ip
+                    Toast.makeText(this, "Achei: ${f.name} (${f.ip})", Toast.LENGTH_SHORT).show()
+                    refreshStatus()
+                    then?.invoke()
+                }
+                when {
+                    found.isEmpty() -> android.app.AlertDialog.Builder(this)
+                        .setTitle("Não achei o PC")
+                        .setMessage("Confira:\n• o SteamVR está aberto no PC (o driver StormVR responde por ele);\n• o celular e o PC estão na MESMA rede Wi-Fi;\n• o Firewall do Windows liberou o SteamVR (vrserver) em redes privadas.\n\nSe ainda assim não achar, digite o IP do PC (no PC: Prompt de Comando > ipconfig).")
+                        .setPositiveButton("OK", null).show()
+                    found.size == 1 -> use(found[0])
+                    else -> android.app.AlertDialog.Builder(this)
+                        .setTitle("Qual PC?")
+                        .setItems(found.map { it.toString() }.toTypedArray()) { _, i -> use(found[i]) }
+                        .show()
+                }
+            }
+        }.start()
+    }
+
     private fun toggle() {
         val host = etHost.text.toString().trim()
-        if (host.isEmpty()) { Toast.makeText(this, "Informe o IP do PC.", Toast.LENGTH_SHORT).show(); return }
+        if (host.isEmpty()) { findPc { toggle() }; return }
         prefs.host = host
         if (prefs.sixDof) {
             if (PoseService.State.running) stopService3dof()
@@ -156,7 +188,7 @@ class MainActivity : Activity() {
         val six = prefs.sixDof
         refreshMode()
         tvStatus.text = when {
-            prefs.host.isBlank() -> "Informe o IP do PC."
+            prefs.host.isBlank() -> "Toque em \"Procurar o PC na rede\" (ou digite o IP)."
             six -> "PC: ${prefs.host}:${prefs.port} · modo 6DoF"
             PoseService.State.running -> {
                 val v = FloatArray(4)

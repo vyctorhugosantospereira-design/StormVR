@@ -467,6 +467,50 @@ private:
     float rate_ = 0.f;
     char ip_[16] = {};
 };
+// Responde ao "quem e o PC do StormVR?" do celular (KbtDiscoverQuery em broadcast, UDP 5562): o app acha o IP sozinho.
+class DiscoveryResponder {
+public:
+    void Start(uint16_t headPort, uint16_t handPort, bool hmd) {
+        headPort_ = headPort; handPort_ = handPort; hmd_ = hmd; run_ = true;
+        th_ = std::thread([this] { Run(); });
+    }
+    void Stop() { run_ = false; if (th_.joinable()) th_.join(); }
+    uint32_t answered = 0;
+private:
+    void Run() {
+        WSADATA w; WSAStartup(MAKEWORD(2, 2), &w);
+        SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        if (s == INVALID_SOCKET) return;
+        int one = 1;
+        setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&one), sizeof(one));
+        setsockopt(s, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&one), sizeof(one));
+        SetRecvTimeoutMs(s, 200);
+        sockaddr_in a = {}; a.sin_family = AF_INET; a.sin_port = htons(KBT_PORT_DISCOVER); a.sin_addr.s_addr = htonl(INADDR_ANY);
+        if (bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == SOCKET_ERROR) {
+            DiagLog("Descoberta automatica: porta UDP %d ocupada (o celular nao vai achar o PC sozinho; digite o IP)", KBT_PORT_DISCOVER);
+            closesocket(s); return;
+        }
+        KbtDiscoverReply r = {};
+        r.magic = KBT_DISCOVER_REPLY; r.headPort = headPort_; r.handPort = handPort_; r.version = 1; r.flags = hmd_ ? 1 : 0;
+        if (gethostname(r.name, sizeof(r.name) - 1) != 0) std::snprintf(r.name, sizeof(r.name), "PC");
+        while (run_) {
+            char buf[64]; sockaddr_in from = {}; StormSockLen fl = sizeof(from);
+            const int n = recvfrom(s, buf, sizeof(buf), 0, reinterpret_cast<sockaddr*>(&from), &fl);
+            if (n != (int)sizeof(KbtDiscoverQuery)) continue;
+            KbtDiscoverQuery q; std::memcpy(&q, buf, sizeof(q));
+            if (q.magic != KBT_DISCOVER_MAGIC) continue;
+            r.nonce = q.nonce;
+            sendto(s, reinterpret_cast<const char*>(&r), sizeof(r), 0, reinterpret_cast<sockaddr*>(&from), sizeof(from));
+            if (answered++ == 0) { char ip[16] = {}; inet_ntop(AF_INET, &from.sin_addr, ip, sizeof(ip)); DiagLog("Celular %s procurou o PC: respondido (%s)", ip, r.name); }
+        }
+        closesocket(s);
+    }
+    std::atomic<bool> run_{ false };
+    std::thread th_;
+    uint16_t headPort_ = KBT_PORT_HEAD, handPort_ = KBT_PORT_HAND;
+    bool hmd_ = false;
+};
+
 // Envio UDP simples do driver para o celular (KbtHmdInfo). Socket proprio, criado na primeira vez.
 class InfoSender {
 public:
@@ -1328,6 +1372,7 @@ public:
         udpL_.Start(GetI(kUdpPortL));
         head_.Start(GetI(kHeadPort));
         hand_.Start(GetI(kHandPort));
+        disc_.Start((uint16_t)GetI(kHeadPort), (uint16_t)GetI(kHandPort), GetB(kHmdEnabled));
 #ifdef _WIN32
         if (GetB(kHmdEnabled)) {            // o HMD precisa ser adicionado antes dos controles (indice 0)
             RestoreDisplayLayout();         // sobra de uma sessao anterior que fechou de forma abrupta
@@ -1371,6 +1416,7 @@ public:
         udpL_.Stop();
         head_.Stop();
         hand_.Stop();
+        disc_.Stop();
         fs_.Stop();
         hmd_.reset();
 #ifdef _WIN32
@@ -1416,6 +1462,7 @@ private:
     CtlRx udpL_;     // porta propria do controle esquerdo: tudo que chega aqui e a mao esquerda
     HeadReceiver head_;
     HandReceiver hand_;
+    DiscoveryResponder disc_;
     std::unique_ptr<HmdDevice> hmd_;
     FullscreenKeeper fs_;
 };

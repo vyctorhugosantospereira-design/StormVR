@@ -1,0 +1,81 @@
+# Compila TUDO na nuvem do GitHub a cada envio (push) e deixa os arquivos prontos para baixar em
+# Actions > (a execucao mais recente) > Artifacts:
+#   StormVR-APK         -> StormVR.apk (instale no celular)
+#   StormVR-Windows     -> pasta do driver + INSTALAR.bat (instalador de um clique)
+# Tambem roda os testes automaticos (logica do app, lente, reprojecao, driver no "SteamVR de mentira").
+name: Compilar StormVR
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  testes:
+    name: Testes automaticos
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - name: Driver Linux (para o teste ao vivo)
+        run: bash Source/linux_droiddeck/build_linux.sh x86
+      - name: Testes do driver (SteamVR de mentira)
+        run: |
+          cd Source/linux_droiddeck/tools
+          g++ -std=c++17 -O1 -pthread -I../../pc_driver/third_party -I../../pc_driver/common -o test_host test_host.cpp -ldl
+          STORMVR_DIR=$(mktemp -d) ./test_host ../dist/stormvr/bin/linux64/driver_stormvr.so | tee host.log
+          grep -q "RESULTADO: TUDO OK" host.log
+      - name: Testes do microfone (buffer)
+        run: |
+          cd Source/pc_driver/tests
+          g++ -std=c++17 -I../common jitter_test.cpp -o jitter_test && ./jitter_test
+      - name: Testes da logica do app (Java) + descoberta ao vivo
+        run: bash Source/android/tools/coretests/run_tests.sh
+
+  android:
+    name: APK do celular
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: android-actions/setup-android@v3
+      - name: SDK, NDK e plataformas
+        run: sdkmanager --install "platforms;android-34" "platforms;android-35" "build-tools;34.0.0" "ndk;27.0.12077973"
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: Compilar o APK
+        working-directory: Source/android
+        run: gradle assembleDebug --stacktrace
+      - name: Renomear
+        run: cp Source/android/app/build/outputs/apk/debug/app-debug.apk StormVR.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StormVR-APK
+          path: StormVR.apk
+
+  windows:
+    name: Driver do PC (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: SDK do OpenVR 2.15.6
+        run: git clone --depth 1 --branch v2.15.6 https://github.com/ValveSoftware/openvr "$env:RUNNER_TEMP\openvr"
+      - name: Compilar (driver, painel de configuracao, microfone, gamepad)
+        working-directory: Source/pc_driver
+        run: |
+          cmake -S . -B build -A x64 -DOPENVR_SDK="$env:RUNNER_TEMP/openvr"
+          cmake --build build --config Release
+      - name: Montar a pasta para instalar
+        shell: pwsh
+        run: |
+          $o = "StormVR-Windows"
+          New-Item -ItemType Directory -Force $o | Out-Null
+          Copy-Item -Recurse Source/pc_driver/package $o/
+          Copy-Item -Recurse Source/pc_driver/web, Source/pc_driver/painel_python $o/
+          Copy-Item Source/pc_driver/instalar.ps1, Source/pc_driver/INSTALAR.bat, Source/pc_driver/LEIA-ME.txt $o/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StormVR-Windows
+          path: StormVR-Windows
