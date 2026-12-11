@@ -10,6 +10,7 @@ public final class AllTests {
         VoiceCommandsTest.run();
         ExtrasTest.run();
         DiscoveryTest.run();
+        ImuFusionTest.run();
         System.exit(T.finish());
     }
 }

@@ -1052,6 +1052,11 @@ class VrRoomActivity : Activity() {
             startAr()
             if (com.stormvr.app.Prefs(this).btForward) startHub()      // controles Bluetooth -> PC mesmo sem a sala
         }                                                  // tela cheia comum = só a página com toque direto
+        com.stormvr.app.JoyConMotion.start(applicationContext)       // Joy-Con / Pro Controller como controle de movimento
+        glView.postDelayed({
+            val st = com.stormvr.app.JoyConMotion.status
+            if (com.stormvr.app.JoyConMotion.active() || com.stormvr.app.JoyConMotion.withoutSensors > 0) toast(st)
+        }, 1500)
         startPcLink()
         startVoice()
         renderer.onDoubleTap = { runOnUiThread { if (vrMode && doubleTapOn) { toolbarAction(VrUi.B_CAM); toast(if (state.passthrough) "Câmera ligada (duas batidas)" else "Câmera desligada") } } }
@@ -1131,6 +1136,7 @@ class VrRoomActivity : Activity() {
 
     private fun exitVr() {
         vrMode = false
+        com.stormvr.app.JoyConMotion.stop()
         stopVoice()
         extras?.stop()
         stopHub()
@@ -1386,7 +1392,8 @@ class VrRoomActivity : Activity() {
     private fun startPcLink() {
         if (!state.pcMode) return
         val prefs = com.stormvr.app.Prefs(this)
-        com.stormvr.app.BtForward.host = prefs.host; com.stormvr.app.BtForward.enabled = prefs.btForward
+        com.stormvr.app.BtForward.host = prefs.host
+        com.stormvr.app.BtForward.enabled = prefs.btForward || com.stormvr.app.JoyConMotion.active()   // Joy-Con com movimento vão ao SteamVR sozinhos
         if (prefs.host.isBlank()) {                                  // sem IP: procura o PC na rede (driver responde) e tenta de novo
             if (pcSearching) return
             pcSearching = true
@@ -2461,6 +2468,7 @@ class VrRoomActivity : Activity() {
     }
 
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        if (vrMode && com.stormvr.app.JoyConMotion.onMotion(ev)) return true
         if (vrMode &&
             (ev.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK &&
             ev.action == MotionEvent.ACTION_MOVE
@@ -2511,6 +2519,7 @@ class VrRoomActivity : Activity() {
 
     override fun dispatchKeyEvent(e0: KeyEvent): Boolean {
         if (!vrMode) return super.dispatchKeyEvent(e0)
+        if (com.stormvr.app.JoyConMotion.onKey(e0)) return true     // Joy-Con com movimento: os botões vão para o controle 3DoF
         val e = GamepadMap.translate(e0) ?: return true      // mapeamento do gamepad (tela "Mapear gamepad")
         val down = e.action == KeyEvent.ACTION_DOWN
         val first = down && e.repeatCount == 0
