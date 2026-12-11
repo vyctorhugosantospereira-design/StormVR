@@ -51,7 +51,10 @@ jobs:
         with: { gradle-version: '8.7' }
       - name: Compilar o APK
         working-directory: Source/android
-        run: gradle assembleDebug --stacktrace
+        run: |
+          # o servidor de bibliotecas as vezes recusa por excesso de pedidos (429): tenta de novo ate 3 vezes
+          for i in 1 2 3; do gradle assembleDebug --stacktrace && exit 0; echo "tentativa $i falhou, esperando 60 s"; sleep 60; done
+          exit 1
       - name: Renomear
         run: cp Source/android/app/build/outputs/apk/debug/app-debug.apk StormVR.apk
       - uses: actions/upload-artifact@v4
