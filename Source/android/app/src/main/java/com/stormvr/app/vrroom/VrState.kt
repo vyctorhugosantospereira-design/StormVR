@@ -55,6 +55,9 @@ class VrState {
     @Volatile var curved = true
     @Volatile var sixDof = true
     @Volatile var arState = 0       // 0 desligado, 1 procurando, 2 rastreando
+    // botões virtuais mandados ao SteamVR (comandos de voz): KBT_HB_* do protocol.h, valem até voiceBtnUntilNs
+    @Volatile var voiceBtn = 0
+    @Volatile var voiceBtnUntilNs = 0L
     @Volatile var handsOn = true     // rastreamento de mãos
     @Volatile var handLasers = true  // lasers saindo das mãos
     @Volatile var handState = 0      // 0 off, 1 carregando modelo, 2 procurando mãos, 3 rastreando

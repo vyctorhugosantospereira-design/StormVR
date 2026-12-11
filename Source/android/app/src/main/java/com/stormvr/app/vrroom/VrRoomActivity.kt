@@ -989,6 +989,7 @@ class VrRoomActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.CAMERA), 77)
             return
         }
+        if (noArCore || arCoreMissingOnDevice()) { startCameraFallback(); return }
         try {
             val status = ArCoreApk.getInstance().requestInstall(this, !installRequested)
             if (status == ArCoreApk.InstallStatus.INSTALL_REQUESTED) {
@@ -1025,13 +1026,59 @@ class VrRoomActivity : Activity() {
             state.arState = 1
             startHands()
         } catch (e: Exception) {
-            state.sixDof = false
-            state.handsOn = false
-            state.passthrough = false
-            state.arState = 0
-            toast("6DoF/mãos/câmera indisponíveis (${e.javaClass.simpleName}). Usando só rotação.")
+            // ARCore indisponível (ex.: Poco X7 normal: UnavailableDeviceNotCompatibleException). Antes isso desligava TUDO;
+            // agora só o 6DoF sai: mãos e modo câmera passam para a Camera2 direta (plano B).
+            try { arSession?.close() } catch (_: Exception) {}
+            arSession = null
+            renderer.arSession = null
+            renderer.arRunning = false
+            if (e is com.google.ar.core.exceptions.UnavailableException) {
+                noArCore = true
+                getSharedPreferences("vrroom", Context.MODE_PRIVATE).edit().putBoolean("noarcore", true).apply()
+            }
+            startCameraFallback(e.javaClass.simpleName)
         }
     }
+
+    /** Este aparelho não tem ARCore (lembrado entre aberturas; o Google também responde sem abrir a Play Store). */
+    private var noArCore = false
+    private fun arCoreMissingOnDevice(): Boolean {
+        if (getSharedPreferences("vrroom", Context.MODE_PRIVATE).getBoolean("noarcore", false)) { noArCore = true; return true }
+        return try {
+            val a = ArCoreApk.getInstance().checkAvailability(this)
+            val missing = a == ArCoreApk.Availability.UNSUPPORTED_DEVICE_NOT_CAPABLE
+            if (missing) {
+                noArCore = true
+                getSharedPreferences("vrroom", Context.MODE_PRIVATE).edit().putBoolean("noarcore", true).apply()
+            }
+            missing
+        } catch (_: Exception) { false }
+    }
+
+    /** Plano B: mãos e modo câmera pela Camera2 (sem ARCore). Só a posição (6DoF) fica indisponível. */
+    private fun startCameraFallback(why: String = "") {
+        val hadSixDof = state.sixDof
+        state.sixDof = false
+        state.arState = 0
+        renderer.arRunning = false
+        if (!state.handsOn && !state.passthrough) {
+            if (hadSixDof) toast("Este celular não tem ARCore: 6DoF (andar) indisponível. Usando só rotação.")
+            return
+        }
+        val cf = renderer.camFallback ?: CameraFallback(applicationContext).also { renderer.camFallback = it }
+        if (!cf.available()) {
+            state.handsOn = false
+            state.passthrough = false
+            toast("Câmera traseira indisponível: mãos e modo câmera desligados.")
+            return
+        }
+        startHands()
+        if (!fallbackWarned) {
+            fallbackWarned = true
+            toast("Sem ARCore${if (why.isNotEmpty()) " ($why)" else ""}: mãos e câmera funcionando pela câmera direta. Só o 6DoF fica de fora.")
+        }
+    }
+    private var fallbackWarned = false
 
     /** Mãos ficam a ~20-60 cm da câmera: precisam de foco automático. Só 6DoF: foco fixo rastreia melhor. */
     private fun applyFocus(sess: Session) {
@@ -1096,6 +1143,7 @@ class VrRoomActivity : Activity() {
         renderer.arRunning = false
         state.arState = 0
         try { arSession?.pause() } catch (_: Exception) {}
+        renderer.camFallback?.stop()        // libera a câmera (o laço do GL religa sozinho se ainda houver mãos/câmera)
     }
 
     // =================================================================== controles ESP32 / celular (ControllerHub)
@@ -2148,7 +2196,8 @@ class VrRoomActivity : Activity() {
             VrUi.B_CURVE -> state.curved = !state.curved
             VrUi.B_DOF -> {
                 state.sixDof = !state.sixDof
-                if (state.sixDof) startAr() else if (!state.handsOn && !state.passthrough) { stopAr(); state.arState = 0 }
+                if (state.sixDof && noArCore) { state.sixDof = false; toast("Este celular não tem ARCore: 6DoF indisponível (mãos e câmera funcionam).") }
+                else if (state.sixDof) startAr() else if (!state.handsOn && !state.passthrough) { stopAr(); state.arState = 0 }
             }
             VrUi.B_HANDS -> {
                 state.handsOn = !state.handsOn

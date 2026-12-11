@@ -15,6 +15,7 @@ import android.view.Surface
 import com.google.ar.core.Coordinates2d
 import com.google.ar.core.Session
 import com.google.ar.core.TrackingState
+import com.stormvr.app.core.CamGeom
 import java.nio.ByteBuffer
 import java.nio.FloatBuffer
 import java.nio.ByteOrder
@@ -321,8 +322,84 @@ class VrRenderer(
         return x
     }
 
+    // ---------- PLANO B sem ARCore (Camera2): mãos e modo câmera continuam funcionando, só a posição (6DoF) fica de fora ----------
+    /** Câmera direta, usada quando o ARCore não existe no aparelho. A Activity liga/desliga; o laço do GL usa. */
+    @Volatile var camFallback: CameraFallback? = null
+    private var camTex: SurfaceTexture? = null
+    private val camStMat = FloatArray(16)
+    private var camRetryNs = 0L
+    private var camFbFrames = 0L
+
+    /** Mesmo papel do updateAr, mas com a câmera da Camera2: passthrough + quadros para as mãos (pose = só giroscópio). */
+    private fun updateFallback(cf: CameraFallback) {
+        st.arState = 0
+        // liga/religa a câmera com a combinação pedida (mãos e/ou passthrough), sem martelar se ela falhar
+        if (st.passthrough && camTex == null) camTex = SurfaceTexture(arTexId)
+        val wantTex = if (st.passthrough) camTex else null
+        val now = System.nanoTime()
+        if ((st.handsOn || wantTex != null) && !cf.running && now > camRetryNs) {
+            camRetryNs = now + 2_000_000_000L
+            cf.start(st.handsOn, wantTex)
+        } else if (cf.running) {
+            cf.start(st.handsOn, wantTex)          // sem mudança: volta na hora; com mudança: reinicia a sessão
+        }
+        if (!cf.running) { camErr = if (cf.lastError.isNotEmpty()) "câmera: ${cf.lastError}" else camErr; return }
+
+        if (st.passthrough && cf.updateTexImage(camStMat)) {
+            val rot = CamGeom.uprightRotation(cf.sensorOrientation, CamGeom.surfaceRotationToDeg(st.rotation))
+            val eyeW = if (st.stereo) width / 2 else width
+            val aspect = eyeW.toFloat() / height.coerceAtLeast(1)
+            val uv = CamGeom.backgroundUv(cf.previewW, cf.previewH, rot, aspect, camStMat)
+            bgUvBuf.position(0); bgUvBuf.put(uv); bgUvBuf.position(0)
+            val k = cf.previewK
+            val p = CamGeom.backgroundProjection(cf.previewW, cf.previewH, k[0], k[1], rot, aspect, 0.05f, 60f)
+            System.arraycopy(p, 0, arProj, 0, 16)
+            bgReady = true
+            lastTrackedNs = System.nanoTime()
+            // atraso câmera -> tela (o rotationAt do passthrough usa este valor): medido quando a câmera usa o relógio dos sensores
+            val texLat = SystemClock.elapsedRealtimeNanos() - cf.lastTexTs
+            if (cf.realtimeClock && texLat in 3_000_000L..250_000_000L) arLatNs = (0.8f * arLatNs + 0.2f * texLat).toLong()
+            else if (!cf.realtimeClock) arLatNs = 60_000_000L    // relógio desconhecido: valor típico
+        }
+        val tr = tracker
+        if (st.handsOn && tr != null && tr.ready) {
+            val img = cf.acquireLatest() ?: return
+            try {
+                val rot = CamGeom.uprightRotation(cf.sensorOrientation, CamGeom.surfaceRotationToDeg(st.rotation))
+                val ts = cf.frameTimeNs(img)
+                val lat = SystemClock.elapsedRealtimeNanos() - ts
+                if (cf.realtimeClock && lat in 3_000_000L..250_000_000L) arLatNs = (0.8f * arLatNs + 0.2f * lat).toLong()
+                val k = cf.handK
+                tr.submit { j ->
+                    j.copyFrom(img)
+                    Matrix.invertM(j.pose, 0, view, 0)            // sem ARCore: a câmera "está" onde a cabeça aponta (giroscópio)
+                    j.fx = k[0]; j.fy = k[1]; j.cx = k[2]; j.cy = k[3]
+                    j.rot = rot
+                    j.tsNs = ts
+                    j.submitNs = System.nanoTime()
+                }
+                camFbFrames++
+                camErr = ""
+            } catch (e: Exception) {
+                camErr = "câmera: ${e.javaClass.simpleName}"
+            } finally {
+                try { img.close() } catch (_: Exception) {}
+            }
+        }
+    }
+
+    /** Desliga o plano B e solta a textura (chamar ao sair da Sala VR / pausar). */
+    fun stopFallback() {
+        camFallback?.stop()
+        try { camTex?.release() } catch (_: Exception) {}
+        camTex = null
+        bgReady = false
+    }
+
     /** Lê a pose do ARCore (se houver frame novo) e guarda a posição da câmera. */
     private fun updateAr(imuFx: Float, imuFy: Float) {
+        val cf = camFallback
+        if (cf != null && arSession == null) { updateFallback(cf); return }
         val s = arSession
         if ((!st.sixDof && !st.handsOn && !st.passthrough) || s == null || !arRunning) {
             st.arState = 0
@@ -891,7 +968,7 @@ class VrRenderer(
 
     private fun updateHead() {
         // modo câmera: a janela usa a rotação do instante da imagem (mesmo atraso do vídeo) => não "nada" no mundo real
-        val syncPass = st.passthrough && bgReady && haveRaw0 && (System.nanoTime() - lastTrackedNs) < 200_000_000L
+        val syncPass = st.passthrough && bgReady && (haveRaw0 || camFallback != null) && (System.nanoTime() - lastTrackedNs) < 200_000_000L
         if (syncPass) {
             val target = SystemClock.elapsedRealtimeNanos() - arLatNs - 12_000_000L
             synchronized(lock) { rotationAt(target, rotTmp) }

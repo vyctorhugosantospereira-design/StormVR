@@ -2025,6 +2025,8 @@ void Provider::Loop() {
 
         // ------------------------------------------------ Maos rastreadas pela camera do celular (Sala VR)
         bool handPosOk[HAND_COUNT] = {}, handAimOk[HAND_COUNT] = {}, handPinchOk[HAND_COUNT] = {}, handTracked[HAND_COUNT] = {}, handPinchRaw[HAND_COUNT] = {};
+        bool handFistOk[HAND_COUNT] = {};      // mao fechada = grip (gesto, junto com a pinca)
+        uint16_t handBtn = 0;                  // botoes virtuais do celular (voz): KBT_HB_*
         bool posCtl[HAND_COUNT] = {};          // posicao vinda do PROPRIO controle (celular 6DoF): referencial do controle, nao o do corpo/cabeca
         float handPos[HAND_COUNT][3] = {}, handAim[HAND_COUNT][3] = {};
         const HandReceiver::Info hdi = hand_.Get();
@@ -2038,9 +2040,12 @@ void Provider::Loop() {
                 handPosOk[h] = tr && (hdi.pkt.flags & KBT_HAND_F_POS) && cfg.handsPos[h];
                 handAimOk[h] = tr && (hdi.pkt.flags & KBT_HAND_F_POS) && cfg.handsAim[h];
                 handPinchOk[h] = handPinchRaw[h] && (hdi.pkt.flags & KBT_HAND_F_PINCH) && cfg.handsPinch[h];
+                handFistOk[h] = tr && (sd.flags & KBT_HS_FIST) && (hdi.pkt.flags & KBT_HAND_F_PINCH) && cfg.handsPinch[h];
+                if (handFistOk[h]) handPinchOk[h] = false;        // mao fechada: o polegar encosta no indicador, nao e um "tiro"
                 for (int i = 0; i < 3; ++i) { handPos[h][i] = sd.pos[i]; handAim[h][i] = sd.aim[i]; }
             }
         }
+        if (hdi.any && hdi.age < 0.4f) handBtn = hdi.pkt.buttons;    // pulsos da voz: so valem enquanto os pacotes chegam
         // Celular em modo CONTROLE 6DoF (ARCore): a posicao dele vira a posicao da mao (mesmo caminho/filtro das maos da camera).
         // Ponto de partida = mao "em repouso" na frente do corpo; o celular soma o deslocamento desde o recentrar. Referencial do corpo: x direita, y cima, z tras.
         for (int h = 0; h < HAND_COUNT; ++h) {
@@ -2257,6 +2262,18 @@ void Provider::Loop() {
                 eTrig = outAny[O_L_TRIGGER]; eGrip = outAny[O_L_GRIP]; eClick = outAny[O_L_CLICK];
             }
             if (handPinchOk[h]) eTrig = true;                                                // pinca = trigger (nao altera o mapeamento dos botoes)
+            if (handFistOk[h]) eGrip = true;                                                 // mao fechada = grip
+            if (h == HAND_RIGHT) {                                                           // comandos de voz do celular
+                if (handBtn & KBT_HB_A) eA = true;
+                if (handBtn & KBT_HB_B) eB = true;
+                if (handBtn & KBT_HB_TRIG_R) eTrig = true;
+                if (handBtn & KBT_HB_SYSTEM) { eMenu = true; eSys = true; }
+            } else {
+                if (handBtn & KBT_HB_X) { eA = true; eGx = true; }
+                if (handBtn & KBT_HB_Y) { eB = true; eGy = true; }
+                if (handBtn & KBT_HB_TRIG_L) eTrig = true;
+                if (handBtn & KBT_HB_MENU_L) eMenu = true;
+            }
             if (e.linked) { esx = e.sx; esy = e.sy; }                                      // o analogico vai a mao do proprio controle
 
             // Botoes e analogicos (teclado + controle real)

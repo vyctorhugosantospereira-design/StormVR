@@ -265,6 +265,44 @@ int main(int argc, char** argv) {
         CHECK(std::fabs(mv - 0.30) < 0.08, "a posicao 6DoF move a mao ~30 cm");
     }
 
+    printf("-- maos da camera do celular: MAO FECHADA = grip, PINCA = gatilho, VOZ = botoes (KbtHandPacket, UDP 5557)\n");
+    {
+        int hs = socket(AF_INET, SOCK_DGRAM, 0);
+        sockaddr_in ht = {}; ht.sin_family = AF_INET; ht.sin_port = htons(KBT_PORT_HAND); inet_pton(AF_INET, "127.0.0.1", &ht.sin_addr);
+        uint32_t hseq = 0; uint64_t tUs = 5000000;
+        auto sendHand = [&](uint8_t rightFlags, uint8_t leftFlags, uint16_t buttons) {
+            KbtHandPacket hp = {}; hp.magic = KBT_HAND_MAGIC; hp.deviceId = 7; hp.session = 42; hp.seq = ++hseq; hp.timeUs = (tUs += 16000);
+            hp.flags = KBT_HAND_F_POS | KBT_HAND_F_PINCH; hp.buttons = buttons;
+            hp.side[1].flags = rightFlags; hp.side[0].flags = leftFlags;
+            for (int k = 0; k < 2; ++k) { hp.side[k].pos[0] = k ? 0.2f : -0.2f; hp.side[k].pos[1] = -0.3f; hp.side[k].pos[2] = -0.35f; hp.side[k].aim[2] = -1.f; hp.side[k].ratio = 1.f; }
+            sendto(hs, &hp, sizeof(hp), 0, (sockaddr*)&ht, sizeof(ht));
+        };
+        auto val = [&](uint32_t id, const char* path) { std::lock_guard<std::mutex> l(g_mx); return ctx.input.value[std::to_string(id) + ":" + path]; };
+        auto run = [&](uint8_t r, uint8_t lf, uint16_t b, int n) { for (int i = 0; i < n; ++i) { sendHand(r, lf, b); sendPkt(0, 0, 2048, 2048); std::this_thread::sleep_for(std::chrono::milliseconds(16)); frames(1); } };
+        run(KBT_HS_TRACKED, KBT_HS_TRACKED, 0, 40);
+        CHECK(val(idR, "/input/grip/value") < 0.1 && val(idR, "/input/trigger/value") < 0.1, "mao aberta: grip e gatilho soltos (grip=%.2f trig=%.2f)", val(idR, "/input/grip/value"), val(idR, "/input/trigger/value"));
+        run(KBT_HS_TRACKED | KBT_HS_FIST | KBT_HS_PINCH, KBT_HS_TRACKED, 0, 40);
+        CHECK(val(idR, "/input/grip/value") > 0.9, "mao DIREITA fechada = grip (%.2f)", val(idR, "/input/grip/value"));
+        CHECK(val(idR, "/input/trigger/value") < 0.1, "mao fechada NAO aperta o gatilho, mesmo com a pinca marcada (%.2f)", val(idR, "/input/trigger/value"));
+        CHECK(val(idL, "/input/grip/value") < 0.1, "mao esquerda aberta continua solta (%.2f)", val(idL, "/input/grip/value"));
+        run(KBT_HS_TRACKED | KBT_HS_PINCH, KBT_HS_TRACKED, 0, 40);
+        CHECK(val(idR, "/input/trigger/value") > 0.9 && val(idR, "/input/grip/value") < 0.1, "pinca sem fechar a mao = gatilho (trig=%.2f grip=%.2f)", val(idR, "/input/trigger/value"), val(idR, "/input/grip/value"));
+        run(KBT_HS_TRACKED, KBT_HS_TRACKED, KBT_HB_A | KBT_HB_MENU_L, 20);
+        CHECK(val(idR, "/input/a/click") == 1.0, "comando de voz A chegou ao controle direito");
+        CHECK(val(idL, "/input/menu/click") == 1.0 || val(idL, "/input/system/click") == 1.0 || val(idL, "/input/application_menu/click") == 1.0, "comando de voz MENU chegou ao controle esquerdo");
+        run(KBT_HS_TRACKED, KBT_HS_TRACKED, 0, 30);
+        CHECK(val(idR, "/input/a/click") == 0.0, "sem o pulso da voz o A solta");
+        run(KBT_HS_TRACKED, KBT_HS_TRACKED, KBT_HB_TRIG_L, 20);
+        CHECK(val(idL, "/input/trigger/value") > 0.9, "voz 'atirar esquerda' = gatilho esquerdo (%.2f)", val(idL, "/input/trigger/value"));
+        run(KBT_HS_TRACKED, KBT_HS_TRACKED, 0, 30);
+        {
+            std::lock_guard<std::mutex> l(g_mx);
+            const std::string r = std::to_string(idL) + ":";
+            for (auto& kv : ctx.input.value) if (kv.first.rfind(r, 0) == 0 && kv.first.find("click") != std::string::npos) printf("  info  %-34s = %.2f\n", kv.first.c_str(), kv.second);
+        }
+        close(hs);
+    }
+
     printf("-- painel: external.ini -> VRSettings, keys.ini -> state.ini\n");
     {
         std::string dir = getenv("STORMVR_DIR") ? getenv("STORMVR_DIR") : "";

@@ -74,6 +74,8 @@ class PcLink(
         var lastCount = -1L
         var winStart = System.nanoTime(); var winCount = 0
         var lastHandNs = 0L
+        val gestures = com.stormvr.app.core.HandGestures()     // mão fechada = grip
+        val fist = BooleanArray(2)
         while (running) {
             try {
                 if (socket == null) {
@@ -144,7 +146,10 @@ class PcLink(
                 if (sendPos) fl = fl or F_POS
                 if (sendPinch) fl = fl or F_PINCH
                 buf.putShort(fl.toShort())
-                buf.putShort(0)
+                // botões virtuais (comandos de voz): pulso curto, só enquanto não expira
+                val vb = if (System.nanoTime() < st.voiceBtnUntilNs) st.voiceBtn else 0
+                buf.putShort(vb.toShort())
+                for (i in 0..1) fist[i] = gestures.update(i, if (valid[i]) pts[i] else null)
                 for (i in 0..1) {                                 // [0] = esquerda, [1] = direita (igual ao VrState)
                     var sf = 0
                     var px = 0f; var py = 0f; var pz = 0f
@@ -152,6 +157,7 @@ class PcLink(
                     if (valid[i]) {
                         sf = 1
                         if (pinch[i]) sf = sf or 2
+                        if (fist[i]) sf = sf or 4                  // KBT_HS_FIST: mão fechada = grip
                         val p = pts[i]
                         // centro da palma: pulso (0) e bases do indicador, médio, anelar e mindinho (5, 9, 13, 17)
                         val cx = (p[0] + p[15] + p[27] + p[39] + p[51]) / 5f

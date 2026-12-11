@@ -116,6 +116,16 @@ struct KbtHeadPacket {
 #define KBT_HAND_F_PINCH (1u << 1)     // o app permite usar a PINCA como trigger
 #define KBT_HS_TRACKED   (1u << 0)     // mao vista pela camera neste quadro
 #define KBT_HS_PINCH     (1u << 1)     // pinca fechada (polegar + indicador)
+#define KBT_HS_FIST      (1u << 2)     // mao FECHADA (soco) = grip. Quando ligado, a pinca deste quadro e ignorada (o polegar encosta no indicador ao fechar a mao)
+// Botoes "virtuais" do celular (comandos de VOZ / gestos), no campo 'buttons' do KbtHandPacket. Sao pulsos: o celular manda o bit ligado por ~150 ms.
+#define KBT_HB_MENU_L    (1u << 0)     // menu do controle esquerdo
+#define KBT_HB_SYSTEM    (1u << 1)     // botao de sistema (abre o painel do SteamVR)
+#define KBT_HB_A         (1u << 2)     // A (direito)
+#define KBT_HB_B         (1u << 3)     // B (direito)
+#define KBT_HB_X         (1u << 4)     // X (esquerdo)
+#define KBT_HB_Y         (1u << 5)     // Y (esquerdo)
+#define KBT_HB_TRIG_R    (1u << 6)     // gatilho direito (ex.: "atirar")
+#define KBT_HB_TRIG_L    (1u << 7)     // gatilho esquerdo
 struct KbtHandSide {
     uint8_t flags;                 // KBT_HS_*
     uint8_t reserved[3];
@@ -130,7 +140,7 @@ struct KbtHandPacket {
     uint32_t seq;
     uint64_t timeUs;
     uint16_t flags;                // KBT_HAND_F_*
-    uint16_t reserved;
+    uint16_t buttons;              // KBT_HB_* (voz/gestos). Celular antigo manda 0 (era "reservado")
     KbtHandSide side[2];
 };
 struct KbtBlePacket {              // ESP32 -> celular por Bluetooth LE (14 bytes: cabe no MTU padrao de 23)
