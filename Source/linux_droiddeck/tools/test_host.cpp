@@ -1,7 +1,7 @@
 // test_host.cpp - "SteamVR de mentira" para testar o driver_stormvr.so sem o SteamVR.
 // Carrega o .so, faz o papel do vrserver (settings, propriedades, entradas, lista de dispositivos com um HMD fixo),
 // manda pacotes UDP de um ESP32 simulado e confere o que chegou no SteamVR.
-//   g++ -std=c++17 -O1 -pthread -I<openvr headers> -I../common -o test_host test_host.cpp -ldl
+//   g++ -std=c++17 -O1 -pthread -I<openvr headers> -I../../pc_driver/common -o test_host test_host.cpp -ldl
 //   ./test_host ./driver_stormvr.so
 #include <openvr_driver.h>
 #include <dlfcn.h>
@@ -16,7 +16,7 @@
 #include <string>
 #include <thread>
 #include <chrono>
-#include "../common/protocol.h"
+#include "../../pc_driver/common/protocol.h"
 
 using namespace vr;
 

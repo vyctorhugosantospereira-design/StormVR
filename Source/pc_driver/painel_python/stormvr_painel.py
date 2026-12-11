@@ -13,7 +13,11 @@ Uso:  py stormvr_painel.py        (precisa so do Python 3 do Windows, com tkinte
 import os, sys, json, time, ctypes, tkinter as tk
 from tkinter import ttk, messagebox
 
-APPDIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "StormVR")
+if os.name == "nt":
+    APPDIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "StormVR")
+else:   # Linux (DroidDeck): mesma regra do driver
+    APPDIR = os.environ.get("STORMVR_DIR") or os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config"), "StormVR")
+    os.makedirs(APPDIR, exist_ok=True)
 INI = os.path.join(APPDIR, "external.ini")
 
 # --------------------------------------------------------------------------- tabela de ajustes (espelha pc_driver/common/common.h)
@@ -208,13 +212,31 @@ class DriverLink:
     def __init__(self):
         self.live = None
         self.k32 = None
+        self._mm = None
         if os.name == "nt":
             self.k32 = ctypes.windll.kernel32
             self.k32.OpenFileMappingW.restype = ctypes.c_void_p
             self.k32.MapViewOfFile.restype = ctypes.c_void_p
             self.k32.MapViewOfFile.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_size_t]
+    @staticmethod
+    def live_path():   # mesma regra do driver (platform.h: kbt::LivePath)
+        if os.environ.get("STORMVR_LIVE"): return os.environ["STORMVR_LIVE"]
+        base = "/dev/shm" if os.access("/dev/shm", os.W_OK) else "/tmp"
+        return "%s/stormvr-live-%d" % (base, os.getuid())
     def try_open(self):
-        if self.live is not None or self.k32 is None: return self.live is not None
+        if self.live is not None: return True
+        if os.name != "nt":
+            import mmap
+            try:
+                fd = os.open(self.live_path(), os.O_RDWR)
+                if os.fstat(fd).st_size < ctypes.sizeof(Live): os.close(fd); return False
+                self._mm = mmap.mmap(fd, ctypes.sizeof(Live), mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE)
+                os.close(fd)
+            except OSError:
+                return False
+            self.live = Live.from_buffer(self._mm)
+            return True
+        if self.k32 is None: return False
         h = self.k32.OpenFileMappingW(0x0004 | 0x0002, False, "Local\\StormVRLive")     # FILE_MAP_READ | FILE_MAP_WRITE
         if not h: return False
         p = self.k32.MapViewOfFile(ctypes.c_void_p(h), 0x0004 | 0x0002, 0, 0, ctypes.sizeof(Live))

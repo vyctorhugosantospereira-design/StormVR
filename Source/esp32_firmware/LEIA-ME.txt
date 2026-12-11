@@ -59,4 +59,4 @@ SE O ESP32 "NAO INICIA" - DIAGNOSTICO (monitor serial 115200: pio device monitor
 --- Etapa 30 ---
 * Eixos: MPU_MAP_X/Z agora -1/-3 (X e Z invertidos, corrige roll/yaw ao contrario). Regrave o ESP32 depois de atualizar.
 * Bluetooth: pacote de 18 bytes com carimbo de tempo (millis, 16 bits). SEND_HZ 100 / BLE_DECIM 2.
-* Wi-Fi/IP padrao no config.h: rede "Rb_lucas", PC_IP 192.168.100.108 (troque PC_IP pelo IP do Droid Deck se usar o driver Linux).
+* Wi-Fi/IP padrao no config.h: (sua rede, em include/secrets.h), PC_IP IP-DO-SEU-PC (troque PC_IP pelo IP do Droid Deck se usar o driver Linux).

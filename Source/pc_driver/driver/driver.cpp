@@ -5,13 +5,18 @@
 //  - Mao sem controle real: teclado (modo "Auto" do menu).
 // Configuracoes via VRSettings (secao driver_stormvr), editaveis pelo app stormvr_config.exe
 // (aba na dashboard do SteamVR). Telemetria ao vivo e comandos do menu passam por memoria compartilhada.
-#define WIN32_LEAN_AND_MEAN
+#include "../common/platform.h"   // Windows: winsock2/windows.h; Linux: equivalentes minimos
+#ifdef _WIN32
 #define NOMINMAX
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#include <windows.h>
-#include <mmsystem.h>
+#endif
 #include <openvr_driver.h>
+#ifndef _WIN32
+#include <dlfcn.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/prctl.h>
+#include <sys/wait.h>
+#endif
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -71,7 +76,11 @@ static void SetB(const char* k, bool v)          { EVRSettingsError e; VRSetting
 static void SetI(const char* k, int v)           { EVRSettingsError e; VRSettings()->SetInt32(kSection, k, v, &e); }
 static void SetS(const char* k, const std::string& v) { EVRSettingsError e; VRSettings()->SetString(kSection, k, v.c_str(), &e); }
 
+#ifdef _WIN32
 static bool KeyDown(int vk) { return vk > 0 && (GetAsyncKeyState(vk) & 0x8000) != 0; }
+#else
+static bool KeyDown(int) { return false; }   // Linux/DroidDeck: sem leitura de teclado (controles vem do ESP32/celular)
+#endif
 static float Clampf(float v, float a, float b) { return v < a ? a : (v > b ? b : v); }
 static float Wrap180(float x) {
     x = std::fmod(x + 180.f, 360.f);
@@ -153,17 +162,12 @@ struct Config {
 // ---- Ponte com o app Python (stormvr_painel.py): ele grava %LOCALAPPDATA%\StormVR\external.ini e o driver aplica no VRSettings em tempo real.
 // Formato por linha:  f:chave=1.5   |   i:chave=2   |   b:chave=1   (tipo explicito, para nao errar o tipo no VRSettings)
 static void ApplyExternalIni() {
-    static FILETIME last = {};
+    static uint64_t last = 0;
     static std::string path;
-    if (path.empty()) {
-        char buf[MAX_PATH] = {};
-        if (!ExpandEnvironmentStringsA("%LOCALAPPDATA%\\StormVR\\external.ini", buf, MAX_PATH)) return;
-        path = buf;
-    }
-    WIN32_FILE_ATTRIBUTE_DATA fa;
-    if (!GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &fa)) return;
-    if (CompareFileTime(&fa.ftLastWriteTime, &last) == 0) return;
-    last = fa.ftLastWriteTime;
+    if (path.empty()) path = DataFile("external.ini");
+    uint64_t stamp = 0;
+    if (!FileStamp(path, stamp) || stamp == last) return;
+    last = stamp;
     FILE* f = nullptr; fopen_s(&f, path.c_str(), "r");
     if (!f) return;
     char line[256]; int n = 0;
@@ -175,26 +179,21 @@ static void ApplyExternalIni() {
         else if (line[0] == 'b') { SetB(key, atoi(val) != 0 || val[0] == 't' || val[0] == 'T'); ++n; }
     }
     fclose(f);
-    if (n) DiagLog("Painel Python: %d configuracoes aplicadas", n);
+    if (n) DiagLog("Painel: %d configuracoes aplicadas", n);
 }
 
 
-// ---- Estado atual para o app WEB: o web escreve %LOCALAPPDATA%\StormVR\keys.ini (lista "f:chave"/"i:chave"/"b:chave") e o driver publica o valor
+// ---- Estado atual para o app WEB: o web escreve keys.ini (lista "f:chave"/"i:chave"/"b:chave") e o driver publica o valor
 // ATUAL de cada uma em state.ini (so quando algo muda). Assim o que for mexido no menu do SteamVR aparece no site em ~0,3 s.
 static void WriteStateIni() {
     static std::string keysPath, statePath, last;
-    static FILETIME keysT = {};
+    static uint64_t keysT = 0;
     static std::vector<std::pair<char, std::string>> keys;
-    if (keysPath.empty()) {
-        char a[MAX_PATH] = {}, b[MAX_PATH] = {};
-        if (!ExpandEnvironmentStringsA("%LOCALAPPDATA%\\StormVR\\keys.ini", a, MAX_PATH)) return;
-        ExpandEnvironmentStringsA("%LOCALAPPDATA%\\StormVR\\state.ini", b, MAX_PATH);
-        keysPath = a; statePath = b;
-    }
-    WIN32_FILE_ATTRIBUTE_DATA fa;
-    if (!GetFileAttributesExA(keysPath.c_str(), GetFileExInfoStandard, &fa)) return;
-    if (CompareFileTime(&fa.ftLastWriteTime, &keysT) != 0) {
-        keysT = fa.ftLastWriteTime; keys.clear();
+    if (keysPath.empty()) { keysPath = DataFile("keys.ini"); statePath = DataFile("state.ini"); }
+    uint64_t stamp = 0;
+    if (!FileStamp(keysPath, stamp)) return;
+    if (stamp != keysT) {
+        keysT = stamp; keys.clear();
         FILE* f = nullptr; fopen_s(&f, keysPath.c_str(), "r");
         if (!f) return;
         char line[200];
@@ -217,7 +216,7 @@ static void WriteStateIni() {
     FILE* f = nullptr; fopen_s(&f, tmp.c_str(), "w");
     if (!f) return;
     std::fwrite(out.data(), 1, out.size(), f); fclose(f);
-    MoveFileExA(tmp.c_str(), statePath.c_str(), MOVEFILE_REPLACE_EXISTING);
+    ReplaceFile(tmp, statePath);
 }
 
 static Config LoadConfig() {
@@ -277,8 +276,9 @@ static Config LoadConfig() {
 }
 
 // ------------------------------------------------------ memoria compartilhada (app de config)
-static HANDLE g_liveMap = nullptr;
 static Live*  g_live = nullptr;
+#ifdef _WIN32
+static HANDLE g_liveMap = nullptr;
 
 static void OpenLive() {
     g_liveMap = CreateFileMappingA(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(Live), kLiveName);
@@ -292,6 +292,27 @@ static void CloseLive() {
     if (g_live) { UnmapViewOfFile(g_live); g_live = nullptr; }
     if (g_liveMap) { CloseHandle(g_liveMap); g_liveMap = nullptr; }
 }
+#else
+static int g_liveFd = -1;
+
+static void OpenLive() {
+    const std::string path = LivePath();
+    g_liveFd = open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (g_liveFd < 0) { DLog("[stormvr] falha ao criar memoria compartilhada %s (erro %d)", path.c_str(), errno); return; }
+    struct stat st;
+    const bool fresh = fstat(g_liveFd, &st) != 0 || (size_t)st.st_size != sizeof(Live);
+    if (fresh && ftruncate(g_liveFd, sizeof(Live)) != 0) { close(g_liveFd); g_liveFd = -1; return; }
+    void* m = mmap(nullptr, sizeof(Live), PROT_READ | PROT_WRITE, MAP_SHARED, g_liveFd, 0);
+    if (m == MAP_FAILED) { close(g_liveFd); g_liveFd = -1; return; }
+    g_live = static_cast<Live*>(m);
+    if (fresh) std::memset(g_live, 0, sizeof(Live));
+    g_live->version = 1;
+}
+static void CloseLive() {
+    if (g_live) { munmap(g_live, sizeof(Live)); g_live = nullptr; }
+    if (g_liveFd >= 0) { close(g_liveFd); g_liveFd = -1; }
+}
+#endif
 static std::mutex g_logMx;
 static void DiagLog(const char* fmt, ...) {
     char buf[96];
@@ -383,7 +404,7 @@ private:
                 if (s != INVALID_SOCKET) { std::lock_guard<std::mutex> lk(m_); sock_ = INVALID_SOCKET; closesocket(s); s = INVALID_SOCKET; }
                 s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
                 if (s != INVALID_SOCKET) {
-                    DWORD to = 100; setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&to), sizeof(to));
+                    SetRecvTimeoutMs(s, 100);
                     int rb = 1 << 16; setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&rb), sizeof(rb));
                     sockaddr_in a = {}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_ANY); a.sin_port = htons((u_short)want);
                     if (bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == SOCKET_ERROR) {
@@ -397,7 +418,7 @@ private:
                     DLog("[stormvr] UDP escutando na porta %d", want);
                 } else { Sleep(500); continue; }
             }
-            char buf[256]; sockaddr_in from = {}; int fl = sizeof(from);
+            char buf[256]; sockaddr_in from = {}; StormSockLen fl = sizeof(from);
             int n = recvfrom(s, buf, sizeof(buf), 0, reinterpret_cast<sockaddr*>(&from), &fl);
             if (n == (int)sizeof(P)) {
                 P p; std::memcpy(&p, buf, sizeof(p));
@@ -561,7 +582,7 @@ private:
                 if (s != INVALID_SOCKET) { std::lock_guard<std::mutex> lk(m_); sock_ = INVALID_SOCKET; closesocket(s); s = INVALID_SOCKET; }
                 s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
                 if (s != INVALID_SOCKET) {
-                    DWORD to = 100; setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&to), sizeof(to));
+                    SetRecvTimeoutMs(s, 100);
                     int rb = 1 << 16; setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&rb), sizeof(rb));
                     sockaddr_in a = {}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_ANY); a.sin_port = htons((u_short)want);
                     if (bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == SOCKET_ERROR) {
@@ -575,7 +596,7 @@ private:
                     DLog("[stormvr] UDP dos controles escutando na porta %d", want);
                 } else { Sleep(500); continue; }
             }
-            char buf[256]; sockaddr_in from = {}; int fl = sizeof(from);
+            char buf[256]; sockaddr_in from = {}; StormSockLen fl = sizeof(from);
             const int n = recvfrom(s, buf, sizeof(buf), 0, reinterpret_cast<sockaddr*>(&from), &fl);
             KbtPacket p; bool hasQ = false; double qq[4] = { 1, 0, 0, 0 }; bool hasPos = false; float pp[3] = {};
             if (n == (int)sizeof(KbtPacketQ)) {                        // formato novo: orientacao em quaternion
@@ -969,6 +990,7 @@ private:
         joyX_ = 0, joyY_ = 0, joyClick_ = 0, joyTouch_ = 0, haptic_ = 0;
 };
 
+#ifdef _WIN32
 // ------------------------------------------------------------ monitor do headset
 static bool g_madePrimary = false;
 static bool SetMonitorMode(const std::string& dev, int w, int h) {
@@ -1239,6 +1261,27 @@ private:
     std::thread th_;
 };
 
+#else
+// Linux (DroidDeck): o headset e o do driver do DroidDeck; este driver so cria os CONTROLES, que seguem a pose do
+// headset pelo indice 0 (GetRawTrackedDevicePoses). Os stubs abaixo mantem o Loop() identico ao do Windows.
+static bool g_madePrimary = false;
+class HmdDevice {
+public:
+    template <class... A> void Push(A&&...) {}
+    template <class... A> void LastPose(A&&...) {}
+    int WinX() const { return 0; }
+    int WinY() const { return 0; }
+    uint32_t WinW() const { return 0; }
+    uint32_t WinH() const { return 0; }
+    uint32_t Status() const { return 0; }
+};
+class FullscreenKeeper {
+public:
+    void Stop() {}
+    uint32_t Fixes() const { return 0; }
+};
+#endif  // _WIN32
+
 // -------------------------------------------------------------- provider
 class Provider : public IServerTrackedDeviceProvider {
 public:
@@ -1252,6 +1295,7 @@ public:
         udpL_.Start(GetI(kUdpPortL));
         head_.Start(GetI(kHeadPort));
         hand_.Start(GetI(kHandPort));
+#ifdef _WIN32
         if (GetB(kHmdEnabled)) {            // o HMD precisa ser adicionado antes dos controles (indice 0)
             RestoreDisplayLayout();         // sobra de uma sessao anterior que fechou de forma abrupta
             std::string hdev; uint32_t hstatus = 0;
@@ -1260,6 +1304,9 @@ public:
             VRServerDriverHost()->TrackedDeviceAdded("STORM-HMD", TrackedDeviceClass_HMD, hmd_.get());
             fs_.Start(hmd_->WinX(), hmd_->WinY(), (int)hmd_->WinW(), (int)hmd_->WinH(), GetB(kForceFs));   // sempre roda: mantem a janela viva; so recoloca a geometria com "Forcar tela cheia"
         }
+#else
+        DiagLog("Linux: sem headset proprio (usa o do DroidDeck); so controles");
+#endif
         profile_ = GetI(kProfile);
         DiagLog("Perfil do controle: %d (0=Oculus 1=Vive 2=Index 3=Generico)", profile_);
         pad_[HAND_RIGHT] = std::make_unique<KbController>(HAND_RIGHT, profile_);
@@ -1269,6 +1316,7 @@ public:
 
         running_ = true;
         thread_ = std::thread([this] { Loop(); });
+#ifdef _WIN32
         if (GetB(kAntiIdle)) {                                   // melhor esforco: o SteamVR pode ignorar/recusar estas chaves
             EVRSettingsError pe;
             VRSettings()->SetBool("power", "pauseCompositorOnStandby", false, &pe);
@@ -1276,6 +1324,7 @@ public:
             VRSettings()->SetBool("power", "turnOffControllersOnStandby", false, &pe);
         }
         if (GetB(kConfigOverlay, true)) LaunchConfigApp();
+#endif
         if (GetB(kWebAutostart, true)) LaunchWebApp();          // painel WEB no celular: sobe e desce junto com o SteamVR
         return VRInitError_None;
     }
@@ -1290,7 +1339,9 @@ public:
         hand_.Stop();
         fs_.Stop();
         hmd_.reset();
+#ifdef _WIN32
         if (g_madePrimary) { RestoreDisplayLayout(); g_madePrimary = false; }   // devolve o monitor principal original
+#endif
         pad_[HAND_RIGHT].reset();
         pad_[HAND_LEFT].reset();
         CloseLive();
@@ -1334,6 +1385,7 @@ private:
     FullscreenKeeper fs_;
 };
 
+#ifdef _WIN32
 void Provider::LaunchConfigApp() {
     HMODULE mod = nullptr;
     if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -1431,6 +1483,57 @@ void Provider::LaunchWebApp() {
 void Provider::StopWebApp() {
     if (g_webJob) { CloseHandle(g_webJob); g_webJob = nullptr; DLog("[stormvr] painel WEB encerrado"); }   // fechar o JOB mata o processo
 }
+#else
+void Provider::LaunchConfigApp() {}
+
+// ---- Painel WEB (web/stormvr_web.py) junto com o SteamVR (Linux / Droid Deck) ---------------------------------------------------------------
+// fork + exec de "python3 .../web/stormvr_web.py --driver" num grupo de processos proprio; o proprio painel encerra se o processo pai (vrserver) sumir.
+static pid_t g_webPid = 0;
+
+static bool WebPortBusy(int port) {            // ja ha algo ouvindo (painel aberto na mao)? entao nao sobe outro
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s < 0) return false;
+    fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK);
+    sockaddr_in a = {}; a.sin_family = AF_INET; a.sin_port = htons((uint16_t)port); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    connect(s, reinterpret_cast<sockaddr*>(&a), sizeof(a));
+    pollfd p = { s, POLLOUT, 0 };
+    bool busy = false;
+    if (poll(&p, 1, 200) > 0) { int err = 0; socklen_t el = sizeof(err); getsockopt(s, SOL_SOCKET, SO_ERROR, &err, &el); busy = err == 0; }
+    close(s);
+    return busy;
+}
+
+void Provider::LaunchWebApp() {
+    Dl_info info = {};
+    if (!dladdr(reinterpret_cast<void*>(&Provider::LaunchWebApp), &info) || !info.dli_fname) return;
+    std::string so = info.dli_fname;                                // .../drivers/stormvr/bin/linuxarm64/driver_stormvr.so
+    { char rp[4096]; if (realpath(so.c_str(), rp)) so = rp; }       // caminho ABSOLUTO (dli_fname pode ser relativo ao diretorio atual)
+    const std::string dir = so.substr(0, so.find_last_of('/'));
+    const std::string cands[] = { dir + "/../../web/stormvr_web.py", dir + "/web/stormvr_web.py" };
+    std::string script;
+    for (const std::string& c : cands) { char rp[4096]; if (access(c.c_str(), R_OK) == 0 && realpath(c.c_str(), rp)) { script = rp; break; } }
+    if (script.empty()) { DLog("[stormvr] painel WEB nao encontrado (o install_droiddeck.sh copia a pasta web para drivers/stormvr/web)"); return; }
+    if (WebPortBusy(8787)) { DLog("[stormvr] painel WEB ja esta rodando (porta 8787): nao abro outro"); return; }
+    const pid_t pid = fork();
+    if (pid < 0) { DLog("[stormvr] fork falhou: nao consegui iniciar o painel WEB"); return; }
+    if (pid == 0) {
+        setsid();
+        const std::string wd = script.substr(0, script.find_last_of('/'));
+        if (chdir(wd.c_str()) != 0) _exit(127);
+        int dn = open("/dev/null", O_RDWR);
+        if (dn >= 0) { dup2(dn, 0); dup2(dn, 1); dup2(dn, 2); }
+        execlp("python3", "python3", script.c_str(), "--driver", (char*)nullptr);
+        execlp("python", "python", script.c_str(), "--driver", (char*)nullptr);
+        _exit(127);
+    }
+    g_webPid = pid;
+    DLog("[stormvr] painel WEB iniciado (pid %d) - abra http://<IP-do-Droid-Deck>:8787 no celular", (int)pid);
+}
+
+void Provider::StopWebApp() {
+    if (g_webPid > 0) { kill(-g_webPid, SIGTERM); waitpid(g_webPid, nullptr, WNOHANG); g_webPid = 0; DLog("[stormvr] painel WEB encerrado"); }
+}
+#endif
 
 void Provider::Loop() {
     using clock = std::chrono::steady_clock;
@@ -2242,7 +2345,7 @@ void Provider::Loop() {
 // --------------------------------------------------------------- entrada
 static Provider g_provider;
 
-extern "C" __declspec(dllexport) void* HmdDriverFactory(const char* name, int* returnCode) {
+STORM_EXPORT void* HmdDriverFactory(const char* name, int* returnCode) {
     if (name && strcmp(name, IServerTrackedDeviceProvider_Version) == 0) return &g_provider;
     if (returnCode) *returnCode = VRInitError_Init_InterfaceNotFound;
     return nullptr;

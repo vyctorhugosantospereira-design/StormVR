@@ -1,0 +1,27 @@
+# Android / Gradle
+.gradle/
+build/
+.cxx/
+.externalNativeBuild/
+local.properties
+*.apk
+*.aab
+.idea/
+*.iml
+captures/
+# C++ / CMake
+out/
+CMakeFiles/
+CMakeCache.txt
+# Binarios gerados (saem nos Releases, nao no codigo)
+Source/pc_driver/package/stormvr/bin/
+Source/pc_driver/package/StormVR_Gamepad/*.exe
+Source/linux_droiddeck/package_linux/stormvr/bin/
+# Lixo de patch
+*.orig
+*.rej
+# Python
+__pycache__/
+*.pyc
+# Segredos
+secrets.h

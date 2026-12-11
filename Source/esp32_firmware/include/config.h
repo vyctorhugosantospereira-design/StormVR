@@ -2,8 +2,17 @@
 #pragma once
 
 // ---------------------------------------------------------------- Wi-Fi
-#define WIFI_SSID  "Rb_lucas"
-#define WIFI_PASS  "lucasgabriel"
+// O nome e a senha da rede NAO ficam mais aqui (o repositorio e publico).
+// Copie include/secrets.example.h para include/secrets.h e preencha la (secrets.h esta no .gitignore).
+#if __has_include("secrets.h")
+#include "secrets.h"
+#endif
+#ifndef WIFI_SSID
+#define WIFI_SSID  ""
+#endif
+#ifndef WIFI_PASS
+#define WIFI_PASS  ""
+#endif
 
 // IP do PC onde roda o SteamVR. Deixe "" para usar broadcast (255.255.255.x da rede) - funciona
 // na maioria dos roteadores; se nao conectar, ou para menos latencia, coloque o IP fixo do PC.

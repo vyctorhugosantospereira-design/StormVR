@@ -7,7 +7,11 @@
 #include <cstdio>
 #include <string>
 #include <vector>
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include "platform.h"
+#endif
 #include "protocol.h"
 #include "orient.h"
 
@@ -156,6 +160,7 @@ inline const int   kResW[5] = { 0, 1280, 1920, 2560, 3840 };
 inline const int   kResH[5] = { 0,  720, 1080, 1440, 2160 };
 inline const float kHzTable[4] = { 60.f, 72.f, 90.f, 120.f };
 
+#ifdef _WIN32
 struct MonitorInfo {
     std::string dev, name;      // "\\.\DISPLAY2", nome amigavel
     int x = 0, y = 0, w = 0, h = 0;   // posicao/tamanho em pixels FISICOS na area de trabalho virtual
@@ -181,6 +186,8 @@ inline std::vector<MonitorInfo> ListMonitors() {
     }
     return v;
 }
+
+#endif  // _WIN32 (monitores)
 
 // ============================================================ Mapeamento de botoes / perfis / eixos / braco
 // Botoes fisicos do controle (indice = bit de KbtPacket::buttons). P_R2 = botao extra do GPIO4 (D4) do ESP32.
@@ -381,6 +388,7 @@ inline void ArmSolve(const ArmParams& p, double headYaw, double ctlYaw, double c
     for (int i = 0; i < 3; ++i) { el[i] = sh[i] + e[i]; hand[i] = sh[i] + h[i]; }
 }
 
+#ifdef _WIN32
 // ---- Tornar um monitor o PRINCIPAL do Windows (e restaurar depois)
 // O SteamVR so se comporta bem em modo estendido quando a janela do compositor esta no monitor principal.
 // O layout original e salvo em %LOCALAPPDATA%\StormVR\display_restore.txt e restaurado ao fechar o SteamVR
@@ -449,6 +457,8 @@ inline bool RestoreDisplayLayout() {
     DeleteFileA(path.c_str());
     return ok;
 }
+
+#endif  // _WIN32 (layout de monitores)
 
 // ---- Memoria compartilhada driver <-> app de configuracao (telemetria ao vivo + comandos)
 enum { CMD_RECENTER_YAW = 0, CMD_ZERO_ALL = 1, CMD_GYRO_CAL = 2, CMD_STICK_CENTER = 3, CMD_RECENTER_HEAD = 4, CMD_RESTART_UDP = 5,

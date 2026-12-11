@@ -78,7 +78,7 @@ class MainActivity : Activity() {
 
         // ---- conectar ao PC + rastreamento da cabeça (um seletor, um botão)
         val trk = Ui.section(c, "🖥", "Conectar ao PC", "Informe o IP do PC onde roda o SteamVR e escolha como a cabeça é rastreada.")
-        etHost = Ui.input(c, "ex.: 192.168.100.108", prefs.host); trk.addView(etHost, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })   // folga: os botões 3DoF/6DoF não encostam mais na caixa do IP
+        etHost = Ui.input(c, "ex.: 192.168.0.10 (ou deixe vazio: acha sozinho)", prefs.host); trk.addView(etHost, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })   // folga: os botões 3DoF/6DoF não encostam mais na caixa do IP
         val seg = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL }
         btn3 = Ui.button(c, "3DoF") { setMode(false) }
         btn6 = Ui.button(c, "6DoF") { setMode(true) }

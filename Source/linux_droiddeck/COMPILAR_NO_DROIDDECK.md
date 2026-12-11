@@ -3,7 +3,7 @@
 Tudo aqui roda no **terminal do Ubuntu do Droid Deck** (o mesmo onde você abre o SteamVR). O Droid Deck é aarch64, então o `g++` de lá
 já compila direto para ele — não precisa de PC com Docker nem de cross-compilação.
 
-> Seu PC (192.168.100.108) só é usado para entregar o arquivo .zip ao Droid Deck (passo 2). O Wi-Fi é o `Rb_lucas`.
+> Seu PC (IP-DO-SEU-PC) só é usado para entregar o arquivo .zip ao Droid Deck (passo 2).
 
 ---------------------------------------------------------------------------------------------------------------------------------------------
 ## 1) Instalar as ferramentas (uma vez só)
@@ -18,7 +18,7 @@ Conferir se é mesmo aarch64 (tem que aparecer `aarch64`):
 ---------------------------------------------------------------------------------------------------------------------------------------------
 ## 2) Levar o `StormVR_linux_DroidDeck.zip` para dentro do Droid Deck (escolha UMA forma)
 
-**Forma A — pelo PC (a mais simples, os dois na mesma rede Rb_lucas).**
+**Forma A — pelo PC (a mais simples, os dois na mesma sua rede Wi-Fi).**
 No **PC**, abra um terminal/PowerShell na pasta onde está o zip e rode:
 
     python -m http.server 8000
@@ -26,7 +26,7 @@ No **PC**, abra um terminal/PowerShell na pasta onde está o zip e rode:
 No **Droid Deck**:
 
     cd ~
-    wget http://192.168.100.108:8000/StormVR_linux_DroidDeck.zip
+    wget http://IP-DO-SEU-PC:8000/StormVR_linux_DroidDeck.zip
 
 (Depois, no PC, feche o servidor com Ctrl+C.) Se o Windows perguntar sobre o Firewall, permita redes privadas.
 
@@ -77,7 +77,7 @@ Conferir se carregou (procure "stormvr"):
 ---------------------------------------------------------------------------------------------------------------------------------------------
 ## 6) Painel de ajustes (agora abre SOZINHO junto com o SteamVR)
 Quando o SteamVR inicia, o driver abre o painel web na porta 8787 e o fecha quando o SteamVR sai. No navegador do Droid Deck:
-`http://127.0.0.1:8787` — ou, de qualquer celular/PC na rede Rb_lucas, `http://IP-DO-DROID-DECK:8787`.
+`http://127.0.0.1:8787` — ou, de qualquer celular/PC na sua rede Wi-Fi, `http://IP-DO-DROID-DECK:8787`.
 
 Para descobrir o IP do Droid Deck:
 
@@ -88,7 +88,7 @@ Para desligar a abertura automática, no painel desmarque "web_autostart" (ou: `
 ---------------------------------------------------------------------------------------------------------------------------------------------
 ## 7) ESP32 / celular-controle apontando para o Droid Deck
 - ESP32 (Wi-Fi): em `esp32_firmware/include/config.h` (no projeto do ESP32) o `PC_IP` tem que ser o IP **do Droid Deck** (o `hostname -I` acima),
-  porta 5555 (direita) / 5558 (esquerda). `WIFI_SSID "Rb_lucas"` já está configurado no firmware desta versão.
+  porta 5555 (direita) / 5558 (esquerda). O Wi-Fi do firmware fica em `include/secrets.h` (copie de `secrets.example.h`).
 - Celular como controle: no app StormVR > Modo controle, IP do PC = IP do Droid Deck.
 
 Se o firewall do Ubuntu estiver ligado:
