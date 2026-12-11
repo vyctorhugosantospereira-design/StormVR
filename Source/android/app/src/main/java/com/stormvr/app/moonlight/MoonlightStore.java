@@ -65,7 +65,13 @@ public final class MoonlightStore {
     public int bitrateKbps() { return p.getInt("kbps", 20000); }
     public void setResolution(int w, int h) { p.edit().putInt("w", w).putInt("h", h).apply(); }
     public void setFps(int f) { p.edit().putInt("fps", f).apply(); }
-    public void setBitrateKbps(int k) { p.edit().putInt("kbps", k).apply(); }
+    /** Escolha MANUAL do usuário: vira também o teto da qualidade automática. */
+    public void setBitrateKbps(int k) { p.edit().putInt("kbps", k).putInt("kbpsmax", k).apply(); }
+    /** Qualidade automática: muda a taxa da próxima conexão sem mexer no teto escolhido. */
+    public void setBitrateAuto(int k) { p.edit().putInt("kbps", Math.min(k, bitrateMaxKbps())).apply(); }
+    public int bitrateMaxKbps() { return p.getInt("kbpsmax", bitrateKbps()); }
+    public boolean autoQuality() { return p.getBoolean("autoq", true); }
+    public void setAutoQuality(boolean on) { p.edit().putBoolean("autoq", on).apply(); }
 
     // TV da Sala 3D: qual app do PC abrir (nome no Sunshine: "Desktop", "Steam Big Picture", um monitor secundário configurado, etc.)
     // Proporção: false = mantém a proporção do stream (ex.: 16:9, com barras pretas); true = preenche toda a tela/painel (pode esticar).

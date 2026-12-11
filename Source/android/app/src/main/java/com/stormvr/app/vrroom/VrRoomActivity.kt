@@ -184,6 +184,7 @@ class VrRoomActivity : Activity() {
         state.pcSendPinch = p.getBoolean("pcpinch", true)
         state.timewarp = p.getBoolean("timewarp", true)
         micOn = p.getBoolean("mic", false)
+        doubleTapOn = p.getBoolean("dtap", true)
         voiceOn = p.getBoolean("voice", false)
         state.latency.pipelineMs = p.getFloat("twpipe", 30f).coerceIn(0f, 150f)
         ControllerHub.swapHands = p.getBoolean("swap", false)
@@ -222,6 +223,7 @@ class VrRoomActivity : Activity() {
             .putBoolean("pcpinch", state.pcSendPinch)
             .putBoolean("timewarp", state.timewarp)
             .putBoolean("mic", micOn)
+            .putBoolean("dtap", doubleTapOn)
             .putBoolean("voice", voiceOn)
             .putFloat("twpipe", state.latency.pipelineMs)
             .putBoolean("swap", ControllerHub.swapHands)
@@ -716,6 +718,12 @@ class VrRoomActivity : Activity() {
             addView(twBar)
             addView(micBox)
             addView(voiceBox)
+            addView(CheckBox(this@VrRoomActivity).apply {
+                text = "Duas batidinhas na lateral do headset = espiar o quarto (liga/desliga a câmera)"
+                isChecked = doubleTapOn
+                setTextColor(Color.WHITE)
+                setOnCheckedChangeListener { _, c -> doubleTapOn = c; savePrefs() }
+            })
             // ---- avançado (recolhido)
             var advTgt: LinearLayout = pgLens
             fun av(v: View) { advTgt.addView(v) }
@@ -1012,12 +1020,34 @@ class VrRoomActivity : Activity() {
         }                                                  // tela cheia comum = só a página com toque direto
         startPcLink()
         startVoice()
+        renderer.onDoubleTap = { runOnUiThread { if (vrMode && doubleTapOn) { toolbarAction(VrUi.B_CAM); toast(if (state.passthrough) "Câmera ligada (duas batidas)" else "Câmera desligada") } } }
         lastFrameNs = 0L
         Choreographer.getInstance().postFrameCallback(frameCb)
     }
 
     // =================================================================== microfone no PC + comandos de voz
     private var micOn = false
+    private var doubleTapOn = true
+
+    // ---- temperatura e bateria (avisos dentro do VR, a cada 10 s)
+    private val thermal = com.stormvr.app.core.ThermalWatch()
+    private var lastThermalMs = 0L
+    private var lastThermalLevel = com.stormvr.app.core.ThermalWatch.Level.OK
+    private fun checkThermal(nowMs: Long) {
+        if (nowMs - lastThermalMs < 10_000) return
+        lastThermalMs = nowMs
+        val bat = registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED)) ?: return
+        val tempC = bat.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, 0) / 10f
+        val lvl = bat.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1)
+        val scale = bat.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+        val plugged = bat.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) != 0
+        val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        val status = if (android.os.Build.VERSION.SDK_INT >= 29) pm.currentThermalStatus else -1
+        val level = thermal.update(tempC, status)
+        if (level.ordinal > lastThermalLevel.ordinal) toast(com.stormvr.app.core.ThermalWatch.describe(level, tempC))
+        lastThermalLevel = level
+        if (lvl >= 0) thermal.batteryMessage(lvl * 100 / scale, plugged)?.let { toast(it) }
+    }
     private var voiceOn = false
     private var mic: MicStreamer? = null
     private var voice: VoiceControl? = null
@@ -1547,6 +1577,7 @@ class VrRoomActivity : Activity() {
 
             @Suppress("DEPRECATION")
             state.rotation = fixedRotation()
+            checkThermal(now)
             // reprojeção pedida, mas o SteamVR ainda está com a lente no PC: avisar UMA vez para reiniciar
             val inf = state.hmdInfo
             if (state.pcMode && state.timewarp && inf != null && inf.needsRestart() && !twRestartWarned) {

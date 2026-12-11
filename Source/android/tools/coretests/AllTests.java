@@ -7,6 +7,7 @@ public final class AllTests {
         TimewarpTest.run();
         HmdLinkTest.run(System.getenv("STORM_INFO_BIN"));
         VoiceCommandsTest.run();
+        ExtrasTest.run();
         System.exit(T.finish());
     }
 }

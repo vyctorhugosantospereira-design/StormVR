@@ -71,6 +71,7 @@ class MoonlightActivity : Activity() {
         q.addView(Ui.button(this, "") { st.setPtrMode(1, 1 - st.ptrMode(1)); refreshQuality() }.also { b -> ptrBtn1 = b })
         q.addView(Ui.button(this, "") { val o = listOf(30, 60, 90, 120); st.setFps(o[(o.indexOf(st.fps()) + 1).mod(o.size)]); refreshQuality() }.also { fpsBtn = it })
         q.addView(Ui.button(this, "") { val o = listOf(10000, 20000, 40000, 80000); st.setBitrateKbps(o[(o.indexOf(st.bitrateKbps()) + 1).mod(o.size)]); refreshQuality() }.also { brBtn = it })
+        q.addView(Ui.button(this, "") { st.setAutoQuality(!st.autoQuality()); refreshQuality() }.also { autoBtn = it })
         root.addView(q)
         refreshQuality()
 
@@ -124,6 +125,7 @@ class MoonlightActivity : Activity() {
     private var ptrBtn1: android.widget.Button? = null
     private var resBtn: android.widget.Button? = null
     private var fpsBtn: android.widget.Button? = null
+    private var autoBtn: android.widget.Button? = null
     private var brBtn: android.widget.Button? = null
     private fun cycleRes(o: List<Pair<Int, Int>>) {
         val i = o.indexOfFirst { it.first == st.width() && it.second == st.height() }
@@ -140,7 +142,8 @@ class MoonlightActivity : Activity() {
         fillBtn?.text = "Tela: " + (if (st.fill()) "preencher tudo (pode esticar)" else "manter proporção 16:9 (barras pretas)")
         resBtn?.text = "Resolução: ${st.width()}×${st.height()}" + (if (st.width() == phoneRes.first && st.height() == phoneRes.second) "  (nativa do celular)" else "")
         fpsBtn?.text = "Quadros por segundo: ${st.fps()}"
-        brBtn?.text = "Taxa de bits: ${st.bitrateKbps() / 1000} Mbps"
+        brBtn?.text = "Taxa de bits: ${st.bitrateKbps() / 1000} Mbps" + (if (st.autoQuality() && st.bitrateKbps() < st.bitrateMaxKbps()) "  (automática; máximo ${st.bitrateMaxKbps() / 1000})" else "")
+        autoBtn?.text = "Qualidade automática pelo Wi-Fi: " + (if (st.autoQuality()) "LIGADA" else "desligada")
     }
 
     private fun refreshList() {

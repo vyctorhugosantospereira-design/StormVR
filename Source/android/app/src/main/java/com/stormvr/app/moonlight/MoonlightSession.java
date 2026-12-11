@@ -39,8 +39,16 @@ public class MoonlightSession implements NvConnectionListener, PerfOverlayListen
 
     public MoonlightSession(Activity act, Events ev) { this.act = act; this.ev = ev; }
 
+    // ---- QUALIDADE AUTOMÁTICA: conta o tempo com conexão "ruim" e decide a taxa da PRÓXIMA conexão (core/AutoQuality)
+    private final com.stormvr.app.core.AutoQuality aq = new com.stormvr.app.core.AutoQuality();
+    private MoonlightStore store;
+    private long poorSinceMs = -1;
+    private boolean poorWarned = false;
+
     public void start(String host, NvApp app, MoonlightStore st, Surface surface) {
         this.host = host;
+        this.store = st;
+        aq.reset(android.os.SystemClock.elapsedRealtime());
         com.limelight.binding.video.MediaCodecHelper.initialize(act, "");   // obrigatorio antes do MediaCodecDecoderRenderer (o Artemis chama isso em Game.onCreate)
         // o Artemis exige isto ANTES de criar o decodificador (detecta codecs/quirks do aparelho); sem isso: "MediaCodecHelper must be initialized before use"
         com.limelight.binding.video.MediaCodecHelper.initialize(act, "");
@@ -99,6 +107,11 @@ public class MoonlightSession implements NvConnectionListener, PerfOverlayListen
 
     public void stop() {
         keepRun = false;
+        if (!stopped && store != null && store.autoQuality()) {
+            final int cur = store.bitrateKbps();
+            final int next = aq.next(android.os.SystemClock.elapsedRealtime(), cur, store.bitrateMaxKbps());
+            if (next != cur) store.setBitrateAuto(next);       // vale na próxima conexão
+        }
         stopped = true;
         if (conn != null) { conn.stop(); conn = null; }
     }
@@ -127,7 +140,20 @@ public class MoonlightSession implements NvConnectionListener, PerfOverlayListen
     @Override public boolean stageFailed(String stage, int portFlags, int errorCode) { ev.onStatus("Falha em " + stage + " (código " + errorCode + ")"); return false; }
     @Override public void connectionStarted() { startKeepAlive(); ev.onStarted(); }
     @Override public void connectionTerminated(int errorCode) { if (!stopped) ev.onEnded(errorCode, lastMessage); }
-    @Override public void connectionStatusUpdate(int connectionStatus) { }
+    @Override public void connectionStatusUpdate(int connectionStatus) {
+        // 0 = boa, 1 = ruim (perda de pacotes / atraso no Wi-Fi)
+        final long now = android.os.SystemClock.elapsedRealtime();
+        final boolean poor = connectionStatus == 1;
+        aq.onStatus(now, poor);
+        if (poor) {
+            if (poorSinceMs < 0) poorSinceMs = now;
+            if (!poorWarned && now - poorSinceMs > 3000) {
+                poorWarned = true;
+                act.runOnUiThread(() -> android.widget.Toast.makeText(act,
+                        "Wi-Fi fraco: a próxima conexão vai usar qualidade menor (ajuste em Moonlight > Taxa de bits)", android.widget.Toast.LENGTH_LONG).show());
+            }
+        } else poorSinceMs = -1;
+    }
     @Override public void displayMessage(String message) { lastMessage = message == null ? "" : message; ev.onStatus(lastMessage); }
     @Override public void displayTransientMessage(String message) { ev.onStatus(message); }
     @Override public void rumble(short controllerNumber, short lowFreqMotor, short highFreqMotor) { }

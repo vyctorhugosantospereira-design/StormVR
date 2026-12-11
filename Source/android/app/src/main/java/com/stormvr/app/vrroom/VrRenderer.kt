@@ -180,7 +180,7 @@ class VrRenderer(
     fun startSensors() {
         sensor?.let { sm.registerListener(this, it, 5_000) }     // 200 Hz: o histórico da reprojeção fica com passos de 5 ms
         gyroSensor?.let { sm.registerListener(this, it, 5_000) }
-        accelSensor?.let { sm.registerListener(this, it, 10_000) }
+        accelSensor?.let { sm.registerListener(this, it, 5_000) }     // 200 Hz: as batidinhas no headset duram ~15 ms
         startHeadSampler()
     }
 
@@ -300,6 +300,9 @@ class VrRenderer(
             return
         }
         if (e.sensor.type == Sensor.TYPE_LINEAR_ACCELERATION) {
+            // duas batidinhas no headset = atalho (espiar o quarto)
+            val tapMag = sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2])
+            if (tap.add(e.timestamp / 1_000_000L, tapMag)) onDoubleTap?.invoke()
             if (!st.imuPos) return
             val t = e.timestamp
             val dt = if (lastAccT == 0L) 0.01f else ((t - lastAccT) / 1e9f).coerceIn(0.001f, 0.05f)
@@ -901,6 +904,20 @@ class VrRenderer(
     }
 
     /** Tela cheia: só o conteúdo (página ou stream), sem sala, olhos nem sensores. */
+    /** Duas batidinhas na lateral do headset (chamado na thread dos sensores). */
+    @Volatile var onDoubleTap: (() -> Unit)? = null
+    private val tap = com.stormvr.app.core.TapDetector()
+
+    /** Modo SteamVR em tela cheia + câmera ligada: mostra o quarto nos dois olhos (espiar sem tirar o headset). */
+    private fun drawCameraEyes() {
+        val half = width / 2
+        GLES20.glViewport(0, 0, half, height)
+        drawBackground()
+        GLES20.glViewport(half, 0, width - half, height)
+        drawBackground()
+        GLES20.glViewport(0, 0, width, height)
+    }
+
     // ---------- REPROJEÇÃO (modo SteamVR) ----------
     private var twProg = 0
     @Volatile private var pendingArrNs = 0L          // chegada do quadro mais novo do vídeo (relógio dos sensores)
@@ -960,6 +977,12 @@ class VrRenderer(
             val sa = width.toFloat() / height
             val ta = VrState.TEX_W.toFloat() / VrState.TEX_H
             if (sa > ta) sx = ta / sa else sy = sa / ta
+        }
+        if (st.pcMode && st.passthrough && bgReady) {      // espiando o quarto (voz "câmera" ou duas batidinhas)
+            drawCameraEyes()
+            GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+            GLES20.glEnable(GLES20.GL_BLEND)
+            return
         }
         // modo SteamVR com lente no celular: reprojeção (só se o driver confirmou que manda os olhos SEM lente, senão distorceria duas vezes)
         val inf = st.hmdInfo
