@@ -86,3 +86,30 @@ jobs:
         with:
           name: StormVR-Windows
           path: StormVR-Windows
+
+  publicar:
+    name: Publicar para baixar no celular
+    needs: [android, windows, testes]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist }
+      - name: Montar arquivos
+        run: |
+          cp dist/StormVR-APK/StormVR.apk StormVR.apk
+          (cd dist && zip -qr ../StormVR-Windows.zip StormVR-Windows)
+          ls -la
+      - name: Atualizar a pagina "ultima-versao" (Releases)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release delete ultima-versao --yes --cleanup-tag || true
+          gh release create ultima-versao StormVR.apk StormVR-Windows.zip --target "$GITHUB_SHA" --prerelease \
+            --title "StormVR (fork) - ultima versao" \
+            --notes "Compilado automaticamente do commit $GITHUB_SHA.
+          - StormVR.apk: instale no celular (desinstale antes o StormVR original, assinado por outra chave).
+          - StormVR-Windows.zip: extraia no PC e de dois cliques em INSTALAR.bat (feche o SteamVR antes)."
