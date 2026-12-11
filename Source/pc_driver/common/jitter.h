@@ -50,7 +50,7 @@ public:
                     cur_.swap(it->second); curPos_ = 0; queued_ -= (int)cur_.size();
                     next_ = it->first + 1; pending_.erase(it);
                 }
-                const int k = std::min(n - w, (int)cur_.size() - curPos_);
+                const int k = (std::min)(n - w, (int)cur_.size() - curPos_);   // (std::min): o windows.h define uma macro min
                 std::memcpy(out + w, cur_.data() + curPos_, k * sizeof(int16_t));
                 w += k; curPos_ += k;
             }

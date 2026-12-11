@@ -40,9 +40,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
-      - uses: android-actions/setup-android@v3
-      - name: SDK, NDK e plataformas
-        run: sdkmanager --install "platforms;android-34" "platforms;android-35" "build-tools;34.0.0" "ndk;27.0.12077973"
+      - name: SDK, NDK e plataformas (usa o Android SDK que ja vem na maquina do GitHub)
+        run: |
+          SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
+          echo "sdkmanager: $SDKM"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" --install "platforms;android-34" "platforms;android-35" "build-tools;34.0.0" "ndk;27.0.12077973" > /dev/null
+          echo "sdk.dir=$ANDROID_HOME" > Source/android/local.properties
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.7' }
       - name: Compilar o APK
